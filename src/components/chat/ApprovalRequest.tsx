@@ -6,7 +6,8 @@ export interface ApprovalRequestProps {
   name: string;
   server?: string;
   args?: unknown;
-  state: 'pending' | 'approved' | 'denied';
+  /** 'unknown': reloaded from history with no recorded decision. */
+  state: 'pending' | 'approved' | 'denied' | 'unknown';
   onResolve: (approve: boolean) => void;
 }
 
@@ -22,7 +23,13 @@ export function ApprovalRequest({ name, server, args, state, onResolve }: Approv
       <div className="flex items-center gap-2 text-ui text-fg-2">
         <Icon name="wrench" size={14} color="var(--accent)" />
         <span>
-          {pending ? 'Approval needed to run' : state === 'approved' ? 'Approved' : 'Denied'}
+          {pending
+            ? 'Approval needed to run'
+            : state === 'approved'
+              ? 'Approved'
+              : state === 'denied'
+                ? 'Denied'
+                : 'Approval requested for'}
         </span>
         <span className="font-mono text-mono-ui text-fg-1">{name}</span>
         {server && <span className="text-text-muted">on {server}</span>}

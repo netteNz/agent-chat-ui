@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseUiEvent, type UiEvent } from '../features/agent-chat/runtime/events.ts';
+import { normalizeBase } from '../features/agent-chat/runtime/api.ts';
 // Vendored copy of agent-chat-api's tests/fixtures/ui_events.json (the backend owns it and its
 // Pydantic models validate the same file). When the contract changes, update both repos.
 import raw from './fixtures/ui_events.json?raw';
@@ -27,5 +28,23 @@ describe('UiEvent contract', () => {
     expect(parseUiEvent({ seq: 1, at: 0, type: 'nope' })).toBeNull();
     expect(parseUiEvent({ seq: 1, at: 0, type: 'text_delta', delta: 'x' })).toBeNull();
     expect(parseUiEvent({ type: 'reasoning_done' })).toBeNull();
+  });
+
+  it('rejects out-of-contract enum values and mistyped optional fields', () => {
+    expect(parseUiEvent({ seq: 1, at: 0, type: 'done', status: 'garbage' })).toBeNull();
+    expect(parseUiEvent({ seq: 1, at: 0, type: 'tool_started', id: 't', kind: 'unknown', name: 'n' })).toBeNull();
+    expect(parseUiEvent({ seq: 1, at: 0, type: 'tool_completed', id: 't', status: 'running' })).toBeNull();
+    expect(parseUiEvent({ seq: 1, at: 0, type: 'done', status: 'failed', reason: 42 })).toBeNull();
+    // Absent or null optional fields stay valid.
+    expect(parseUiEvent({ seq: 1, at: 0, type: 'done', status: 'failed', reason: null })).not.toBeNull();
+  });
+});
+
+describe('API base', () => {
+  it('defaults to /api and appends /api to a bare backend host', () => {
+    expect(normalizeBase(undefined)).toBe('/api');
+    expect(normalizeBase('https://backend.example.com')).toBe('https://backend.example.com/api');
+    expect(normalizeBase('https://backend.example.com/')).toBe('https://backend.example.com/api');
+    expect(normalizeBase('https://backend.example.com/api/')).toBe('https://backend.example.com/api');
   });
 });

@@ -64,13 +64,41 @@ const REQUIRED: Record<UiEventType, [string, 'string' | 'number' | 'boolean'][]>
   error: [['message', 'string'], ['retryable', 'boolean']],
 };
 
+/**
+ * Closed value sets for discriminating fields. The reducer stores these straight into turn and
+ * tool state, so an out-of-contract value would put the UI in a state nothing renders.
+ */
+const ENUMS: Partial<Record<UiEventType, Record<string, readonly string[]>>> = {
+  tool_started: { kind: ['mcp', 'openapi', 'function', 'other'] satisfies ToolKind[] },
+  tool_completed: { status: ['done', 'failed'] },
+  done: { status: ['completed', 'incomplete', 'failed', 'cancelled'] satisfies DoneStatus[] },
+};
+
+/** Optional fields: absent or null is fine, but a present value must have the right type. */
+const OPTIONAL: Partial<Record<UiEventType, [string, 'string' | 'number'][]>> = {
+  tool_started: [['server', 'string']],
+  tool_completed: [['error', 'string']],
+  approval_required: [['server', 'string']],
+  consent_required: [['server', 'string']],
+  citation: [['title', 'string'], ['url', 'string'], ['fileId', 'string']],
+  usage: [['reasoning', 'number']],
+  done: [['reason', 'string']],
+};
+
 /** Runtime guard for events arriving over the wire; unknown/malformed events return null. */
 export function parseUiEvent(raw: unknown): UiEvent | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const o = raw as Record<string, unknown>;
   if (typeof o.seq !== 'number' || typeof o.at !== 'number') return null;
-  const spec = typeof o.type === 'string' ? REQUIRED[o.type as UiEventType] : undefined;
-  if (!spec) return null;
+  const type = typeof o.type === 'string' ? (o.type as UiEventType) : undefined;
+  const spec = type ? REQUIRED[type] : undefined;
+  if (!type || !spec) return null;
   for (const [key, t] of spec) if (typeof o[key] !== t) return null;
+  for (const [key, allowed] of Object.entries(ENUMS[type] ?? {})) {
+    if (!allowed.includes(o[key] as string)) return null;
+  }
+  for (const [key, t] of OPTIONAL[type] ?? []) {
+    if (o[key] != null && typeof o[key] !== t) return null;
+  }
   return raw as UiEvent;
 }

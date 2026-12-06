@@ -100,4 +100,22 @@ describe('mapItems', () => {
     expect(a.tools[0]!.output).toBe('42');
     expect(a.citations).toEqual([{ title: 'X', url: 'https://x.invalid' }]);
   });
+
+  it('takes approval decisions from mcp_approval_response and never assumes approval', () => {
+    const turns = mapItems([
+      { id: 'm1', type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Go' }] },
+      { id: 'ap1', type: 'mcp_approval_request', name: 'send', server_label: 'mail', arguments: '{}' },
+      { id: 'ap2', type: 'mcp_approval_request', name: 'delete', server_label: 'mail', arguments: '{}' },
+      { id: 'ap3', type: 'mcp_approval_request', name: 'list', server_label: 'mail', arguments: '{}' },
+      { id: 'ar1', type: 'mcp_approval_response', approval_request_id: 'ap1', approve: true },
+      { id: 'ar2', type: 'mcp_approval_response', approval_request_id: 'ap2', approve: false },
+    ]);
+    const a = turns[1]!;
+    if (a.role !== 'agent') throw new Error('expected agent turn');
+    expect(a.approvals.map((x) => [x.id, x.state])).toEqual([
+      ['ap1', 'approved'],
+      ['ap2', 'denied'],
+      ['ap3', 'unknown'],
+    ]);
+  });
 });

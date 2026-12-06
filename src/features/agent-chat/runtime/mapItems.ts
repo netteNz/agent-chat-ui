@@ -87,9 +87,20 @@ export function mapItems(items: RawItem[]): Turn[] {
         name: asStr(it.name) ?? '',
         server: asStr(it.server_label),
         args: it.arguments,
-        // History can't tell us the decision; a later response item implies it was answered.
-        state: 'approved',
+        // Resolved by a later mcp_approval_response item when the history has one; otherwise
+        // the decision isn't recorded and we say so rather than claim it was approved.
+        state: 'unknown',
       });
+      continue;
+    }
+
+    if (type === 'mcp_approval_response') {
+      const reqId = asStr(it.approval_request_id);
+      for (const t of turns) {
+        if (t.role !== 'agent') continue;
+        const a = t.approvals.find((x) => x.id === reqId);
+        if (a) a.state = it.approve === true ? 'approved' : 'denied';
+      }
       continue;
     }
 
