@@ -30,7 +30,7 @@ Both repos go in one parent directory: `agent-chat-ui/` and `agent-chat-api/`.
   - `AZURE_CREDENTIAL=cli`, with `az login` done first.
   - A blank `ALLOWED_HOSTS` is fine: `127.0.0.1` and `localhost` are always allowed.
 - **Run:** start the backend with the `uvicorn` command from that repo's CLAUDE.md, then `npm run dev` here.
-- **Smoke check through the proxy:** `curl localhost:5173/api/health` should return `{"status":"ok"}`. `curl localhost:5173/api/agent` should return the Foundry agent definition, which proves the `az` identity works. In the backend log, a healthy turn is one `POST …/turns 202` followed by a single `GET /api/runs/{id}/events`. Repeated `?after=N` requests mean the SSE fallback to polling kicked in.
+- **Smoke check through the proxy:** `curl localhost:5173/api/health` should return `{"status":"ok"}`. `curl localhost:5173/api/agent` should return the Foundry agent definition, which proves the `az` identity works. In the backend log, a short healthy turn is one `POST …/turns 202` followed by a single `GET /api/runs/{id}/events`. A turn longer than the backend's ~40 s SSE window reconnects with `Last-Event-ID`, so it shows one `events` GET per window, which is normal. Rapid repeated `?after=N` requests mean the SSE fallback to polling kicked in.
 
 ## Architecture
 
