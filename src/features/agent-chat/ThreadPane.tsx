@@ -1,8 +1,9 @@
 import type React from 'react';
-import { ArtifactCard } from '../../components/chat/ArtifactCard.tsx';
+import { ApprovalRequest, ConsentRequest } from '../../components/chat/ApprovalRequest.tsx';
+import { formatValue } from '../../components/chat/formatValue.ts';
 import { CommandMenu } from '../../components/chat/CommandMenu.tsx';
 import { Composer } from '../../components/chat/Composer.tsx';
-import { FollowUps } from '../../components/chat/FollowUps.tsx';
+import { Markdown } from '../../components/chat/Markdown.tsx';
 import { MessageHeader } from '../../components/chat/MessageHeader.tsx';
 import { ThinkingBlock } from '../../components/chat/ThinkingBlock.tsx';
 import { ToolCallGroup, type ToolCall } from '../../components/chat/ToolCallGroup.tsx';
@@ -10,17 +11,10 @@ import { UserMessage, type ContextRef } from '../../components/chat/UserMessage.
 import { Button } from '../../components/core/Button.tsx';
 import { Icon } from '../../components/core/Icon.tsx';
 import { IconButton } from '../../components/core/IconButton.tsx';
-import { DataTable } from '../../components/data/DataTable.tsx';
 import { Breadcrumb, PaneHeader } from '../../components/panes/PaneHeader.tsx';
-import { STARTERS } from './runtime/seedData.ts';
+import type { AgentInfo } from './runtime/api.ts';
 import type { PopoverMenuItem, PopoverMode } from './state/useAgentChat.ts';
-import type {
-  AgentTurn,
-  ArtifactView,
-  LayoutMode,
-  QueueItem,
-  Turn,
-} from './types.ts';
+import type { AgentTurn, LayoutMode, QueueItem, ToolRecord, Turn } from './types.ts';
 
 const LAYOUT_OPTIONS: { value: LayoutMode; label: string }[] = [
   { value: 'chat-first', label: 'Chat' },
@@ -28,8 +22,38 @@ const LAYOUT_OPTIONS: { value: LayoutMode; label: string }[] = [
   { value: 'focus', label: 'Focus' },
 ];
 
+const secs = (a?: number, b?: number): number | undefined =>
+  a != null && b != null && b >= a ? b - a : undefined;
+
+const fmtSecs = (s: number): string => `${s < 10 ? s.toFixed(1) : Math.round(s)}s`;
+
+/** Foundry tool record -> design-system ToolCall row. */
+function toToolCall(t: ToolRecord): ToolCall {
+  const d = secs(t.startedAt, t.endedAt);
+  return {
+    id: t.id,
+    name: t.name,
+    // MCP rows show the server label; everything else shows what kind of tool it was.
+    target: t.server ?? t.kind,
+    status: t.status,
+    duration: d != null ? fmtSecs(d) : undefined,
+    input: formatValue(t.args) || undefined,
+    output: formatValue(t.output) || undefined,
+    error: t.error,
+  };
+}
+
+function turnMeta(turn: AgentTurn): string | undefined {
+  const parts: string[] = [];
+  const d = secs(turn.startedAt, turn.endedAt);
+  if (d != null) parts.push(fmtSecs(d));
+  if (turn.usage) parts.push(`${(turn.usage.input + turn.usage.output).toLocaleString()} tokens`);
+  return parts.length ? parts.join(' · ') : undefined;
+}
+
 export interface ThreadPaneProps {
-  agentName: string;
+  agent: AgentInfo | null;
+  agentError: string | null;
   layout: LayoutMode;
   onLayoutChange: (layout: LayoutMode) => void;
   histOpen: boolean;
@@ -40,16 +64,19 @@ export interface ThreadPaneProps {
   title: string;
   running: boolean;
   turns: Turn[];
+  threadLoading: boolean;
+  threadError: string | null;
   scrollRef: React.RefObject<HTMLDivElement | null>;
   taRef: React.RefObject<HTMLTextAreaElement | null>;
   draft: string;
   onDraftChange: (val: string) => void;
   onComposerKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
   onSend: () => void;
-  onSubmitPrompt: (text: string, ctx?: ContextRef[]) => void;
   onStop: () => void;
   chips: ContextRef[];
   onRemoveChip: (c: ContextRef) => void;
+  uploading: number;
+  uploadError: string | null;
   queue: QueueItem[];
   onRemoveQueued: (index: number) => void;
   onRunQueued: (index: number) => void;
@@ -59,11 +86,11 @@ export interface ThreadPaneProps {
   activeMenuIndex: number;
   onAttach: () => void;
   onMention: () => void;
-  onCommand: () => void;
   openKeys: Record<string, boolean>;
   onToggleOpenKey: (key: string, next?: boolean) => void;
-  onOpenArtifact: (view: ArtifactView) => void;
-  onOpenTrace: (call: ToolCall) => void;
+  onOpenArtifact: (turnId: string) => void;
+  onOpenTrace: (turnId: string, toolId: string) => void;
+  onApprove: (turnId: string, approvalId: string, approve: boolean) => void;
   copiedTurnId: string | null;
   onCopyTurn: (turn: AgentTurn) => void;
   feedback: Record<string, 'up' | 'down' | null>;
@@ -71,8 +98,27 @@ export interface ThreadPaneProps {
   onRetryTurn: (turnIndex: number) => void;
 }
 
+function Notice({ children, tone = 'error' }: { children: React.ReactNode; tone?: 'error' | 'info' }) {
+  return (
+    <div
+      role={tone === 'error' ? 'alert' : 'status'}
+      className="flex items-start gap-2 rounded-lg border border-border bg-surface-raised px-3 py-[10px] text-[13px] text-fg-2"
+    >
+      <Icon
+        name={tone === 'error' ? 'triangle-alert' : 'loader-circle'}
+        size={14}
+        spin={tone === 'info'}
+        color="var(--accent)"
+        style={{ marginTop: 2 }}
+      />
+      <span className="min-w-0 break-words">{children}</span>
+    </div>
+  );
+}
+
 export function ThreadPane({
-  agentName,
+  agent,
+  agentError,
   layout,
   onLayoutChange,
   histOpen,
@@ -83,16 +129,19 @@ export function ThreadPane({
   title,
   running,
   turns,
+  threadLoading,
+  threadError,
   scrollRef,
   taRef,
   draft,
   onDraftChange,
   onComposerKeyDown,
   onSend,
-  onSubmitPrompt,
   onStop,
   chips,
   onRemoveChip,
+  uploading,
+  uploadError,
   queue,
   onRemoveQueued,
   onRunQueued,
@@ -102,11 +151,11 @@ export function ThreadPane({
   activeMenuIndex,
   onAttach,
   onMention,
-  onCommand,
   openKeys,
   onToggleOpenKey,
   onOpenArtifact,
   onOpenTrace,
+  onApprove,
   copiedTurnId,
   onCopyTurn,
   feedback,
@@ -116,6 +165,7 @@ export function ThreadPane({
   const narrow = layout === 'artifact-first' && inspOpen;
   const threadMax = layout === 'focus' || !inspOpen ? '780px' : '100%';
   const threadPad = narrow ? '20px' : '28px';
+  const agentName = agent?.name ?? 'Agent';
 
   return (
     <main className="col-start-3 row-start-1 flex flex-col min-w-0 min-h-0 bg-surface-app">
@@ -149,30 +199,17 @@ export function ThreadPane({
               })}
             </div>
 
-            {narrow ? (
-              <IconButton icon="share-2" label="Share" variant="outline" iconSize={14} />
-            ) : (
-              <Button variant="secondary" size="md" icon="share-2">
-                Share
-              </Button>
-            )}
-
             <IconButton
               icon="panel-right"
               label={inspOpen ? 'Hide panel' : 'Show panel'}
               active={inspOpen}
               onClick={onToggleInsp}
             />
-            <IconButton icon="ellipsis" label="More" />
           </>
         }
       >
         {!histOpen && (
-          <IconButton
-            icon="panel-left-open"
-            label="Show chats"
-            onClick={onShowHist}
-          />
+          <IconButton icon="panel-left-open" label="Show chats" onClick={onShowHist} />
         )}
         <Breadcrumb parent={breadcrumbParent} title={title} />
         {running && (
@@ -185,57 +222,48 @@ export function ThreadPane({
 
       <div ref={scrollRef} className="flex-1 min-h-0 overflow-auto">
         <div
-          style={{
-            maxWidth: threadMax,
-            padding: `28px ${threadPad}`,
-          }}
+          style={{ maxWidth: threadMax, padding: `28px ${threadPad}` }}
           className="mx-auto flex flex-col gap-8"
         >
-          {turns.length === 0 && (
+          {agentError && (
+            <Notice>Can’t reach the agent backend: {agentError}</Notice>
+          )}
+          {threadError && <Notice>Couldn’t load this conversation: {threadError}</Notice>}
+          {threadLoading && <Notice tone="info">Loading conversation…</Notice>}
+
+          {turns.length === 0 && !threadLoading && !threadError && (
             <div className="pt-14 flex flex-col gap-5">
               <div className="flex flex-col gap-[10px]">
                 <div className="text-[11px] tracking-[0.08em] uppercase font-semibold text-accent-text">
-                  New analysis
+                  New conversation
                 </div>
                 <h1 className="m-0 text-[32px] leading-[1.1] font-extrabold tracking-[-0.02em] text-fg-1">
-                  What do you want to analyze?
+                  {agent ? agent.name : 'Connecting…'}
                 </h1>
-                <p className="m-0 max-w-[560px] text-body leading-[1.6] text-fg-4 [text-wrap:pretty]">
-                  Ask in plain language. {agentName} writes and runs the SQL, shows
-                  every step, and builds charts and reports you can publish.
-                </p>
+                {agent?.description && (
+                  <p className="m-0 max-w-[560px] text-body leading-[1.6] text-fg-4 [text-wrap:pretty]">
+                    {agent.description}
+                  </p>
+                )}
               </div>
 
-              <div className="flex items-center gap-2 text-[12.5px] text-text-muted">
-                <Icon name="database" size={14} />
-                <span>analytics_prod</span>
-                <span className="text-border-hover">·</span>
-                <Icon name="paperclip" size={14} />
-                <span>2 uploaded files</span>
-              </div>
-
-              {/* Gap-on-rule 1px cell grid clipped to 12px outer radius */}
-              <div
-                style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}
-                className="grid gap-[1px] bg-rule-strong border border-rule-strong rounded-xl overflow-hidden"
-              >
-                {STARTERS.map((st) => (
-                  <button
-                    key={st.title}
-                    type="button"
-                    onClick={() => onSubmitPrompt(st.prompt)}
-                    className="flex flex-col items-start gap-2 p-4 bg-surface-starter hover:bg-surface-message border-0 text-inherit font-sans text-left cursor-pointer transition-colors duration-150"
-                  >
-                    <Icon name={st.icon} size={18} color="var(--accent)" />
-                    <span className="text-[14px] font-semibold text-fg-1">
-                      {st.title}
+              {agent && (agent.model || agent.tools.length > 0) && (
+                <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-text-muted">
+                  {agent.model && (
+                    <>
+                      <Icon name="brain" size={14} />
+                      <span className="font-mono">{agent.model}</span>
+                    </>
+                  )}
+                  {agent.tools.map((t, i) => (
+                    <span key={`${t.type}:${t.label}:${i}`} className="inline-flex items-center gap-1">
+                      <span className="text-border-hover">·</span>
+                      <Icon name="wrench" size={12} />
+                      <span>{t.label}</span>
                     </span>
-                    <span className="text-[13px] text-text-muted leading-[1.5]">
-                      {st.prompt}
-                    </span>
-                  </button>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
@@ -250,130 +278,111 @@ export function ThreadPane({
             }
 
             const thKey = `th:${turn.id}`;
-            const hasThinking = Boolean(turn.thinking.text || turn.thinking.live);
-            const isLastTurn = turnIndex === turns.length - 1;
+            const live = turn.status === 'streaming' || turn.status === 'awaiting_approval';
+            const finished = !live;
             const fbState = feedback[turn.id];
             const isCopied = copiedTurnId === turn.id;
+            const reasoningSecs = secs(turn.reasoning.startedAt, turn.reasoning.endedAt);
+            const meta = turnMeta(turn);
 
             return (
               <article key={turn.id} className="flex flex-col gap-[10px]">
                 <MessageHeader role="agent" name={agentName} time={turn.time} />
 
                 <div className="flex flex-col gap-[14px]">
-                  {hasThinking && (
+                  {/* Reasoning summaries are optional upstream; render only if any arrived. */}
+                  {turn.reasoning.text && (
                     <ThinkingBlock
-                      live={turn.thinking.live}
-                      duration={turn.thinking.duration}
-                      open={openKeys[thKey] ?? turn.thinking.live}
+                      live={turn.reasoning.live}
+                      duration={reasoningSecs != null ? fmtSecs(reasoningSecs) : undefined}
+                      open={openKeys[thKey] ?? turn.reasoning.live}
                       onToggle={(next) => onToggleOpenKey(thKey, next)}
                     >
-                      {turn.thinking.text}
+                      {turn.reasoning.text}
                     </ThinkingBlock>
                   )}
 
                   {turn.tools.length > 0 && (
                     <ToolCallGroup
-                      calls={turn.tools}
-                      onOpenTrace={onOpenTrace}
+                      calls={turn.tools.map(toToolCall)}
+                      onOpenTrace={(call) => call.id && onOpenTrace(turn.id, call.id)}
                     />
                   )}
 
-                  {turn.blocks.map((block, bi) => {
-                    if (block.type === 'p') {
-                      const showCaret =
-                        Boolean(turn.streaming) && bi === turn.blocks.length - 1;
-                      return (
-                        <p
-                          key={bi}
-                          className="m-0 text-body leading-[1.65] text-text-body [text-wrap:pretty]"
-                        >
-                          {block.parts.map((pt, pi) => (
-                            <span
-                              key={pi}
-                              style={{
-                                fontWeight: pt.bold ? 600 : 400,
-                                color: pt.bold ? 'var(--fg-1)' : 'var(--fg-body)',
-                              }}
-                            >
-                              {pt.text}
-                            </span>
-                          ))}
-                          {showCaret && (
-                            <span
-                              aria-hidden="true"
-                              className="inline-block w-[7px] h-[15px] ml-[2px] -mb-[2px] bg-accent animate-ds-blink"
-                            />
-                          )}
-                        </p>
-                      );
-                    }
+                  {turn.approvals.map((a) => (
+                    <ApprovalRequest
+                      key={a.id}
+                      name={a.name}
+                      server={a.server}
+                      args={a.args}
+                      state={a.state}
+                      onResolve={(ok) => onApprove(turn.id, a.id, ok)}
+                    />
+                  ))}
 
-                    if (block.type === 'h') {
-                      return (
-                        <h3
-                          key={bi}
-                          className="m-0 mt-[6px] text-[15px] leading-[1.3] font-bold tracking-[-0.005em] text-fg-1"
-                        >
-                          {block.text}
-                        </h3>
-                      );
-                    }
+                  {turn.consents.map((c, i) => (
+                    <ConsentRequest key={`${c.url}-${i}`} url={c.url} server={c.server} />
+                  ))}
 
-                    if (block.type === 'ul') {
-                      return (
-                        <ul
-                          key={bi}
-                          className="m-0 p-0 list-none flex flex-col gap-2"
-                        >
-                          {block.items.map((itemParts, ii) => (
-                            <li
-                              key={ii}
-                              className="flex gap-3 text-body leading-[1.65] text-text-body [text-wrap:pretty]"
-                            >
-                              <span className="flex-none w-[5px] h-[5px] rounded-full mt-[10px] bg-text-muted" />
-                              <span>
-                                {itemParts.map((pt, pi) => (
-                                  <span
-                                    key={pi}
-                                    style={{
-                                      fontWeight: pt.bold ? 600 : 400,
-                                      color: pt.bold ? 'var(--fg-1)' : 'var(--fg-body)',
-                                    }}
-                                  >
-                                    {pt.text}
-                                  </span>
-                                ))}
+                  {turn.text && <Markdown>{turn.text}</Markdown>}
+
+                  {live && turn.status === 'streaming' && (
+                    <span
+                      aria-hidden="true"
+                      className="inline-block w-[7px] h-[15px] -mt-[6px] bg-accent animate-ds-blink"
+                    />
+                  )}
+
+                  {turn.citations.length > 0 && (
+                    <ul className="m-0 p-0 list-none flex flex-wrap gap-2 text-[12px]">
+                      {turn.citations.map((c, i) => {
+                        const label = c.title ?? c.url ?? c.fileId ?? 'Source';
+                        const safe = c.url && /^https?:\/\//i.test(c.url);
+                        return (
+                          <li key={`${c.url ?? c.fileId}-${i}`}>
+                            {safe ? (
+                              <a
+                                href={c.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 rounded-sm bg-surface-active px-2 h-6 text-fg-3 hover:text-fg-1"
+                              >
+                                <Icon name="external-link" size={11} />
+                                {label}
+                              </a>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded-sm bg-surface-active px-2 h-6 text-fg-3">
+                                <Icon name="file-text" size={11} />
+                                {label}
                               </span>
-                            </li>
-                          ))}
-                        </ul>
-                      );
-                    }
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
 
-                    if (block.type === 'table') {
-                      return (
-                        <DataTable
-                          key={bi}
-                          columns={block.columns}
-                          rows={block.rows}
-                          totalRow={block.totalRow}
-                        />
-                      );
-                    }
+                  {turn.error && (
+                    <div
+                      role="alert"
+                      className="flex items-center gap-[10px] flex-wrap text-[12.5px] text-fg-2"
+                    >
+                      <Icon name="triangle-alert" size={14} color="var(--accent)" />
+                      <span className="min-w-0 break-words">{turn.error.message}</span>
+                      {finished && turn.status === 'failed' && (
+                        <Button
+                          variant="link"
+                          size="sm"
+                          icon="rotate-ccw"
+                          onClick={() => onRetryTurn(turnIndex)}
+                        >
+                          Retry
+                        </Button>
+                      )}
+                    </div>
+                  )}
 
-                    return (
-                      <ArtifactCard
-                        key={bi}
-                        type={block.target === 'report' ? 'report' : block.target === 'table' ? 'table' : 'dashboard'}
-                        title={block.title}
-                        kind={block.kind}
-                        meta={block.meta}
-                        onOpen={() => onOpenArtifact(block.target)}
-                      />
-                    );
-                  })}
-
-                  {turn.stopped && (
+                  {turn.status === 'cancelled' && (
                     <div className="flex items-center gap-[10px] text-[12.5px] text-text-muted">
                       <Icon name="square" size={12} />
                       <span>Stopped by you</span>
@@ -388,7 +397,13 @@ export function ThreadPane({
                     </div>
                   )}
 
-                  {turn.done && (
+                  {turn.status === 'incomplete' && (
+                    <div className="text-[12.5px] text-text-muted">
+                      The response was cut off before it finished.
+                    </div>
+                  )}
+
+                  {turn.status === 'completed' && (
                     <div className="flex items-center gap-[2px] -ml-[6px]">
                       <IconButton
                         icon={isCopied ? 'check' : 'copy'}
@@ -401,22 +416,14 @@ export function ThreadPane({
                         label="Good response"
                         size={28}
                         onClick={() => onToggleFeedback(turn.id, 'up')}
-                        style={
-                          fbState === 'up'
-                            ? { color: 'var(--accent-text)' }
-                            : undefined
-                        }
+                        style={fbState === 'up' ? { color: 'var(--accent-text)' } : undefined}
                       />
                       <IconButton
                         icon="thumbs-down"
                         label="Bad response"
                         size={28}
                         onClick={() => onToggleFeedback(turn.id, 'down')}
-                        style={
-                          fbState === 'down'
-                            ? { color: 'var(--accent-text)' }
-                            : undefined
-                        }
+                        style={fbState === 'down' ? { color: 'var(--accent-text)' } : undefined}
                       />
                       <IconButton
                         icon="rotate-ccw"
@@ -424,19 +431,18 @@ export function ThreadPane({
                         size={28}
                         onClick={() => onRetryTurn(turnIndex)}
                       />
-                      {turn.meta && (
-                        <span className="ml-2 text-[12px] text-text-faint tabular-nums">
-                          {turn.meta}
-                        </span>
+                      {turn.text && (
+                        <IconButton
+                          icon="panel-right"
+                          label="Open in inspector"
+                          size={28}
+                          onClick={() => onOpenArtifact(turn.id)}
+                        />
+                      )}
+                      {meta && (
+                        <span className="ml-2 text-[12px] text-text-faint tabular-nums">{meta}</span>
                       )}
                     </div>
-                  )}
-
-                  {turn.followups && turn.done && isLastTurn && (
-                    <FollowUps
-                      items={turn.followups}
-                      onSelect={(f) => onSubmitPrompt(f)}
-                    />
                   )}
                 </div>
               </article>
@@ -445,11 +451,13 @@ export function ThreadPane({
         </div>
       </div>
 
-      <div
-        style={{ paddingLeft: threadPad, paddingRight: threadPad }}
-        className="flex-none pb-3"
-      >
-        <div style={{ maxWidth: threadMax }} className="mx-auto">
+      <div style={{ paddingLeft: threadPad, paddingRight: threadPad }} className="flex-none pb-3">
+        <div style={{ maxWidth: threadMax }} className="mx-auto flex flex-col gap-2">
+          {(uploading > 0 || uploadError) && (
+            <Notice tone={uploadError ? 'error' : 'info'}>
+              {uploadError ?? `Uploading ${uploading} file${uploading > 1 ? 's' : ''}…`}
+            </Notice>
+          )}
           <Composer
             value={draft}
             onChange={onDraftChange}
@@ -466,12 +474,11 @@ export function ThreadPane({
             onRunQueued={onRunQueued}
             onAttach={onAttach}
             onMention={onMention}
-            onCommand={onCommand}
-            disclaimer={`${agentName} can make mistakes. Check figures against the source query before you publish.`}
+            disclaimer={`${agentName} can make mistakes. Verify important information.`}
             menu={
-              popMode ? (
+              popMode && menuItems.length > 0 ? (
                 <CommandMenu
-                  title={popMode === 'slash' ? 'Commands' : 'Add context'}
+                  title="Add context"
                   items={menuItems}
                   activeIndex={activeMenuIndex}
                   onPick={(picked) => {

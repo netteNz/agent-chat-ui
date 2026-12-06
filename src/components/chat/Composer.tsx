@@ -51,7 +51,7 @@ export function Composer({
   onAttach,
   onMention,
   onCommand,
-  source = 'analytics_prod',
+  source = null,
   placeholder,
   disclaimer,
   menu,
@@ -161,7 +161,7 @@ export function Composer({
             placeholder ||
             (running
               ? 'Add a follow-up. It runs when this step finishes'
-              : 'Ask about your data. @ to add tables or files, / for commands')
+              : 'Message the agent. @ to mention an uploaded file')
           }
           className="w-full min-h-[50px] max-h-[200px] resize-none bg-transparent border-0 outline-none text-fg-1 font-sans text-body leading-[1.55] pt-[13px] px-[14px] pb-1"
         />
@@ -170,10 +170,10 @@ export function Composer({
           <IconButton icon="paperclip" label="Attach file" onClick={onAttach} />
           <IconButton
             icon="at-sign"
-            label="Mention a table or file"
+            label="Mention an uploaded file"
             onClick={onMention}
           />
-          <IconButton icon="square-slash" label="Commands" onClick={onCommand} />
+          {onCommand && <IconButton icon="square-slash" label="Commands" onClick={onCommand} />}
           <span className="w-[1px] h-[18px] bg-border mx-[6px] flex-none" />
           {source && (
             <Button variant="ghost" size="sm" icon="database" iconRight="chevron-down">
@@ -210,8 +210,7 @@ export function Composer({
 
       {disclaimer !== null && (
         <div className="text-[11.5px] text-text-faint">
-          {disclaimer ||
-            'Analyst can make mistakes. Check figures against the source query before you publish.'}
+          {disclaimer || 'The agent can make mistakes. Verify important information.'}
         </div>
       )}
     </div>
