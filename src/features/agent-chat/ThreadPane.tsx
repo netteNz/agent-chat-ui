@@ -234,9 +234,6 @@ export function ThreadPane({
           {turns.length === 0 && !threadLoading && !threadError && (
             <div className="pt-14 flex flex-col gap-5">
               <div className="flex flex-col gap-[10px]">
-                <div className="text-[11px] tracking-[0.08em] uppercase font-semibold text-accent-text">
-                  New conversation
-                </div>
                 <h1 className="m-0 text-[32px] leading-[1.1] font-extrabold tracking-[-0.02em] text-fg-1">
                   {agent ? agent.name : 'Connecting…'}
                 </h1>
@@ -270,9 +267,18 @@ export function ThreadPane({
           {turns.map((turn, turnIndex) => {
             if (turn.role === 'user') {
               return (
-                <article key={turn.id} className="flex flex-col gap-[10px]">
-                  <MessageHeader role="user" time={turn.time} />
+                // Right-aligned so each exchange has a visible start when scanning back; the agent
+                // turn keeps the full column for tables/tools. Side conveys the speaker, so no
+                // visual header — the aria-label keeps it for screen readers.
+                <article
+                  key={turn.id}
+                  aria-label="You"
+                  className="flex flex-col items-end gap-[6px] pl-[15%]"
+                >
                   <UserMessage context={turn.context}>{turn.text}</UserMessage>
+                  {turn.time && (
+                    <span className="text-[11.5px] tabular-nums text-text-label">{turn.time}</span>
+                  )}
                 </article>
               );
             }

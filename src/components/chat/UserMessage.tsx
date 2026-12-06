@@ -14,8 +14,10 @@ export interface UserMessageProps {
 
 export function UserMessage({ children, context = [] }: UserMessageProps) {
   return (
-    <div className="bg-surface-message rounded-xl px-[14px] py-3 flex flex-col gap-[10px]">
-      <div className="text-body leading-[1.6] text-fg-1 whitespace-pre-wrap [text-wrap:pretty]">
+    // Width hugs short prompts and caps long ones; text stays left-aligned inside (ragged-left
+    // multi-line text is hard to read). min-w-0 + break-words stop long URLs overflowing.
+    <div className="max-w-[560px] min-w-0 bg-surface-message rounded-xl px-[14px] py-3 flex flex-col gap-[10px]">
+      <div className="text-body leading-[1.6] text-fg-1 whitespace-pre-wrap break-words [text-wrap:pretty]">
         {children}
       </div>
       {context.length > 0 && (
