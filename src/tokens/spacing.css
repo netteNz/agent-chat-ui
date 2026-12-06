@@ -1,0 +1,40 @@
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+
+  /* Radii — panes stay square; controls and contained surfaces round */
+  --radius-none: 0px;
+  --radius-xs: 4px;    /* kind tags, tiny close buttons */
+  --radius-tag: 5px;   /* tags */
+  --radius-sm: 6px;    /* chips, segmented options, small buttons */
+  --radius-md: 8px;    /* buttons, inputs, icon buttons, code blocks */
+  --radius-lg: 10px;   /* rail buttons, tool groups, data grids */
+  --radius-xl: 12px;   /* messages, artifact cards, popovers, KPI grids */
+  --radius-2xl: 14px;  /* composer */
+  --radius-full: 999px;
+
+  --rule-width-strong: 2px;
+  --rule-width: 1px;
+
+  --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.5);
+
+  /* Layout */
+  --header-h: 52px;
+  --rail-w: 56px;
+  --history-w: 264px;
+  --inspector-w: 480px;
+  --inspector-w-focus: 560px;
+  --thread-w-narrow: 440px;
+  --thread-max: 780px;
+
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --dur-fast: 150ms;
+  --dur-med: 220ms;
+}

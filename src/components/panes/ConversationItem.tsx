@@ -1,0 +1,61 @@
+import type React from 'react';
+import { Icon } from '../core/Icon.tsx';
+
+export interface ConversationItemProps {
+  title: string;
+  active?: boolean;
+  /** Shows a spinner while an agent run is in progress in this chat. */
+  running?: boolean;
+  /** Item count (projects). */
+  count?: number;
+  /** Leading icon (projects use "folder"). */
+  icon?: string;
+  onClick?: () => void;
+}
+
+export function ConversationItem({
+  title,
+  active = false,
+  running = false,
+  count,
+  icon,
+  onClick,
+}: ConversationItemProps) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={title}
+      className={[
+        'flex items-center w-full min-h-[32px] rounded-md border-0 cursor-pointer text-left font-sans text-[13px] transition-colors duration-150',
+        icon ? 'gap-[10px] px-2 h-[32px]' : 'gap-2 px-2 py-[6px]',
+        active
+          ? 'bg-surface-active text-fg-1 font-semibold'
+          : 'bg-transparent text-fg-3 font-normal hover:bg-surface-hover hover:text-fg-1',
+      ].join(' ')}
+    >
+      {icon && <Icon name={icon} size={15} color="var(--text-label)" />}
+      <span className="flex-1 min-w-0 truncate">{title}</span>
+      {running && <Icon name="loader-circle" size={13} spin color="var(--accent)" />}
+      {count != null && (
+        <span className="text-[11.5px] text-text-faint tabular-nums">{count}</span>
+      )}
+    </button>
+  );
+}
+
+export interface SectionLabelProps {
+  children: React.ReactNode;
+  meta?: string;
+}
+
+export function SectionLabel({ children, meta }: SectionLabelProps) {
+  return (
+    <div className="flex items-baseline gap-2 pt-4 px-2 pb-[6px]">
+      <span className="text-[11px] tracking-[0.08em] uppercase font-semibold text-text-label">
+        {children}
+      </span>
+      {meta && <span className="text-[11.5px] text-text-faint">{meta}</span>}
+    </div>
+  );
+}

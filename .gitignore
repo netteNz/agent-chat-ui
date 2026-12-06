@@ -1,0 +1,9 @@
+node_modules
+dist
+.env
+*.local
+api/.venv
+__pycache__
+.pytest_cache
+.ruff_cache
+coverage

@@ -1,0 +1,15 @@
+:root {
+  --font-sans: 'Archivo', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, Menlo, monospace;
+
+  --text-display-size: 32px;   --text-display-weight: 800; --text-display-tracking: -0.02em; --text-display-lh: 1.1;
+  --text-title-size: 20px;     --text-title-weight: 800;   --text-title-tracking: -0.015em;  --text-title-lh: 1.2;
+  --text-kpi-size: 26px;       --text-kpi-weight: 800;     --text-kpi-tracking: -0.02em;
+  --text-h-size: 15px;         --text-h-weight: 700;
+  --text-body-size: 14.5px;    --text-body-lh: 1.65;
+  --text-ui-size: 13px;        --text-ui-lh: 1.45;
+  --text-meta-size: 12px;
+  --text-label-size: 11px;     --text-label-weight: 600;   --text-label-tracking: 0.08em;
+  --text-code-size: 12px;      --text-code-lh: 1.6;
+  --text-mono-ui-size: 12.5px;
+}

@@ -1,0 +1,80 @@
+/* "Ledger ink": cool near-black ground, cobalt-ink accent for agent/actions.
+   Red/green are reserved for data semantics (loss/gain) only. */
+:root {
+  /* Ink ramp (darkest → lightest) */
+  --ink-950: #08090A;
+  --ink-925: #0A0B0D;
+  --ink-900: #0B0C0E;
+  --ink-850: #0F1012;
+  --ink-800: #141518;
+  --ink-750: #16171A;
+  --ink-700: #191B1E;
+  --ink-650: #1C1E21;
+  --ink-600: #1E2024;
+  --ink-550: #202226;
+  --ink-500: #212328;
+  --ink-450: #23252A;
+  --ink-400: #30333A;
+  --ink-350: #40444C;
+  --ink-300: #585C65;
+
+  /* Foreground ramp (strongest → faintest) */
+  --fg-1: #ECEDEF;
+  --fg-2: #E0E2E5;
+  --fg-body: #D9DBDF;
+  --fg-3: #C3C6CB;
+  --fg-4: #B2B5BB;
+  --fg-5: #93979E;
+  --fg-6: #8A8E95;
+  --fg-7: #80848B;
+
+  /* Accent (cobalt ink: actions, agent, focus, links).
+     Hover goes darker, not lighter: white on-accent text stays >= 4.5:1. */
+  --accent: #2F6BFF;
+  --accent-hover: #2560F0;
+  --accent-text: #8DB4FF;
+  --accent-text-hover: #B7CFFF;
+  --accent-tint: rgba(47, 107, 255, 0.18);
+  --accent-selection: rgba(47, 107, 255, 0.38);
+
+  /* Data semantics: never used for actions */
+  --gain: #5CC79A;
+  --gain-tint: rgba(92, 199, 154, 0.14);
+  --loss: #FF7B6B;
+  --loss-tint: rgba(255, 123, 107, 0.14);
+
+  /* Data viz */
+  --chart-primary: var(--accent);
+  --chart-secondary: #5C6068;
+  --chart-model: var(--fg-7);
+  --chart-track: #191B1E;
+  --chart-axis: var(--ink-300);
+
+  /* Semantic surfaces */
+  --surface-rail: var(--ink-950);
+  --surface-app: var(--ink-900);
+  --surface-pane: var(--ink-850);
+  --surface-raised: var(--ink-800);
+  --surface-message: var(--ink-750);
+  --surface-hover: var(--ink-700);
+  --surface-active: var(--ink-600);
+  --surface-code: var(--ink-925);
+
+  /* Lines */
+  --rule-strong: var(--ink-450);   /* 2px pane & section dividers */
+  --rule: var(--ink-500);          /* 1px row rules, panel borders */
+  --border: var(--ink-400);        /* control borders */
+  --border-hover: var(--ink-350);
+  --border-focus: var(--fg-7);
+
+  /* Text roles */
+  --text-strong: var(--fg-1);
+  --text-body: var(--fg-body);
+  --text-secondary: var(--fg-3);
+  --text-muted: var(--fg-5);
+  --text-label: var(--fg-6);
+  --text-faint: var(--fg-7);
+  --text-on-accent: #FFFFFF;
+  --text-negative: var(--loss);
+  --text-positive: var(--gain);
+}
