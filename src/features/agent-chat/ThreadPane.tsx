@@ -3,7 +3,7 @@ import { ApprovalRequest, ConsentRequest } from '../../components/chat/ApprovalR
 import { formatValue } from '../../components/chat/formatValue.ts';
 import { CommandMenu } from '../../components/chat/CommandMenu.tsx';
 import { Composer } from '../../components/chat/Composer.tsx';
-import { hostOf } from '../../components/chat/links.ts';
+import { hostOf, isObsidianOpenUri } from '../../components/chat/links.ts';
 import { Markdown } from '../../components/chat/Markdown.tsx';
 import { MessageHeader } from '../../components/chat/MessageHeader.tsx';
 import { ThinkingBlock } from '../../components/chat/ThinkingBlock.tsx';
@@ -352,7 +352,17 @@ export function ThreadPane({
                         const safe = host !== null;
                         return (
                           <li key={`${c.url ?? c.fileId}-${i}`}>
-                            {safe ? (
+                            {isObsidianOpenUri(c.url) ? (
+                              <a
+                                href={c.url}
+                                title="Open in Obsidian"
+                                className="inline-flex items-center gap-1 rounded-sm bg-surface-active px-2 h-6 text-fg-3 hover:text-fg-1"
+                              >
+                                <Icon name="file-text" size={11} />
+                                {label}
+                                <span className="text-[11px] text-text-muted">Open in Obsidian</span>
+                              </a>
+                            ) : safe ? (
                               <a
                                 href={c.url}
                                 target="_blank"

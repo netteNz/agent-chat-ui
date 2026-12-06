@@ -12,3 +12,23 @@ export function hostOf(url: string | null | undefined): string | null {
     return null;
   }
 }
+
+/**
+ * Only `obsidian://open?vault=…&file=…` is renderable as a link. Other obsidian:// actions
+ * (new, search, hook, plugin URIs) can create notes or trigger plugins, so they stay blocked.
+ */
+export function isObsidianOpenUri(u: string | null | undefined): u is string {
+  if (!u || !/^obsidian:\/\/open\?/i.test(u)) return false;
+  try {
+    const url = new URL(u);
+    if (url.protocol !== 'obsidian:' || url.hostname.toLowerCase() !== 'open') return false;
+    const keys = [...url.searchParams.keys()];
+    return (
+      keys.every((k) => k === 'vault' || k === 'file') &&
+      url.searchParams.has('vault') &&
+      !!url.searchParams.get('file')
+    );
+  } catch {
+    return false;
+  }
+}

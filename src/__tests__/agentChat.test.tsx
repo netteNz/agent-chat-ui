@@ -412,6 +412,29 @@ describe('AgentChat inspector and files', () => {
     expect(within(inspector).getByRole('button', { name: 'Download .md' })).toBeInTheDocument();
   });
 
+  it('renders vault citations as Open in Obsidian pills and external ones with their host', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime();
+    render(<AgentChat runtime={fake.runtime} layout="focus" />);
+    await ready();
+    const run = await startRun(fake, user, 'Notes?');
+    act(() => {
+      run.emit(
+        { type: 'text_delta', itemId: 'm', delta: 'See notes.' },
+        { type: 'citation', title: 'Arduino Basics', url: 'obsidian://open?vault=V&file=Wiki%2FArduino%20Basics' },
+        { type: 'citation', title: 'Ext', url: 'https://example.invalid/doc' },
+        { type: 'citation', title: 'Bad', url: 'obsidian://new?vault=V&name=x' },
+      );
+      run.finish();
+    });
+    const pill = await screen.findByRole('link', { name: /Arduino Basics/ });
+    expect(pill).toHaveAttribute('href', 'obsidian://open?vault=V&file=Wiki%2FArduino%20Basics');
+    expect(pill).not.toHaveAttribute('target');
+    expect(pill).toHaveTextContent('Open in Obsidian');
+    expect(screen.getByRole('link', { name: /Ext/ })).toHaveTextContent('example.invalid');
+    expect(screen.queryByRole('link', { name: /Bad/ })).toBeNull();
+  });
+
   it('uploads a file, shows it as a composer chip and sends it as an attachment', async () => {
     const user = userEvent.setup();
     const fake = createFakeRuntime();

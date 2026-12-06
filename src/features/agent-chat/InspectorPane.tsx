@@ -1,5 +1,5 @@
 import { Markdown } from '../../components/chat/Markdown.tsx';
-import { hostOf, isHttpUrl } from '../../components/chat/links.ts';
+import { hostOf, isHttpUrl, isObsidianOpenUri } from '../../components/chat/links.ts';
 import { formatValue } from '../../components/chat/formatValue.ts';
 import { Button } from '../../components/core/Button.tsx';
 import { Icon } from '../../components/core/Icon.tsx';
@@ -214,7 +214,14 @@ export function InspectorPane({
                       </div>
                       {artifactTurn.citations.map((c, i) => (
                         <div key={`${c.url ?? c.fileId}-${i}`}>
-                          {isHttpUrl(c.url) ? (
+                          {isObsidianOpenUri(c.url) ? (
+                            <a
+                              href={c.url}
+                              className="text-accent-text underline underline-offset-2"
+                            >
+                              {c.title ?? 'Open in Obsidian'}
+                            </a>
+                          ) : isHttpUrl(c.url) ? (
                             <>
                             <a
                               href={c.url}

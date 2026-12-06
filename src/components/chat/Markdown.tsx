@@ -1,7 +1,7 @@
 import React from 'react';
-import ReactMarkdown, { type Components } from 'react-markdown';
+import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { hostOf } from './links.ts';
+import { hostOf, isObsidianOpenUri } from './links.ts';
 import { DataTable, type Column } from '../data/DataTable.tsx';
 
 /*
@@ -71,6 +71,14 @@ const components: Components = {
   // Link text can hide the target (`[docs](https://evil/?d=<note text>)`), so external links
   // always show their host after the text: an injected exfil URL is visible before the click.
   a: ({ href, children }) => {
+    if (isObsidianOpenUri(href)) {
+      // Vault note link: opens the local Obsidian app, so no new tab and no host badge.
+      return (
+        <a href={href} className="text-accent-text underline underline-offset-2">
+          {children}
+        </a>
+      );
+    }
     const host = hostOf(href);
     return (
       <>
@@ -119,10 +127,19 @@ const components: Components = {
   },
 };
 
+// The default transform strips every non-http(s)/mailto scheme. Re-allow exactly one extra
+// shape (obsidian://open with vault+file params); javascript:, data:, obsidian://new etc. stay dropped.
+const urlTransform = (url: string): string =>
+  isObsidianOpenUri(url) ? url : defaultUrlTransform(url);
+
 export const Markdown = React.memo(function Markdown({ children }: { children: string }) {
   return (
     <div className="flex flex-col gap-[14px]">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={components}
+        urlTransform={urlTransform}
+      >
         {children}
       </ReactMarkdown>
     </div>

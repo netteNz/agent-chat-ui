@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { isObsidianOpenUri } from '../components/chat/links.ts';
 import { Markdown } from '../components/chat/Markdown.tsx';
 
 describe('Markdown (untrusted model output)', () => {
@@ -22,5 +23,33 @@ describe('Markdown (untrusted model output)', () => {
   it('shows the host next to external links so hidden targets are visible', () => {
     render(<Markdown>{'[docs](https://evil.example/x?d=secret)'}</Markdown>);
     expect(screen.getByText('↗ evil.example')).toBeTruthy();
+  });
+
+  it('allows obsidian://open links (no new tab) but drops other obsidian actions', () => {
+    const { container } = render(
+      <Markdown>
+        {'[ok](obsidian://open?vault=V&file=Wiki%2FNote) [new](obsidian://new?vault=V&name=x) [js](javascript:alert(1)) [x](obsidian://open?vault=V&file=a&cmd=b)'}
+      </Markdown>,
+    );
+    const ok = screen.getByRole('link', { name: 'ok' });
+    expect(ok.getAttribute('href')).toBe('obsidian://open?vault=V&file=Wiki%2FNote');
+    expect(ok.getAttribute('target')).toBeNull();
+    const hrefs = [...container.querySelectorAll('a')].map((a) => a.getAttribute('href') ?? '');
+    expect(hrefs.filter((h) => h.startsWith('obsidian://'))).toEqual([ok.getAttribute('href')]);
+    expect(hrefs.some((h) => /^javascript:/i.test(h))).toBe(false);
+  });
+});
+
+describe('isObsidianOpenUri', () => {
+  it.each([
+    ['obsidian://open?vault=V&file=a%2Fb', true],
+    ['obsidian://open?vault=V', false],
+    ['obsidian://open?file=x', false],
+    ['obsidian://new?vault=V&file=x', false],
+    ['obsidian://open?vault=V&file=x&extra=1', false],
+    ['obsidian://hook-get-address?vault=V&file=x', false],
+    ['https://open?vault=V&file=x', false],
+  ])('%s -> %s', (u, expected) => {
+    expect(isObsidianOpenUri(u)).toBe(expected);
   });
 });
