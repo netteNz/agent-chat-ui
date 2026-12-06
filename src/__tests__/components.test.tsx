@@ -181,7 +181,7 @@ describe('Design System Components', () => {
       />,
     );
 
-    expect(screen.getByText('2 steps · running')).toBeInTheDocument();
+    expect(screen.getByText('2 steps, running')).toBeInTheDocument();
     expect(screen.getByText('Running…')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /run_sql/ }));

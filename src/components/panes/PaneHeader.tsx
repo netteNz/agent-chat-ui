@@ -30,10 +30,10 @@ export interface BreadcrumbProps {
 
 export function Breadcrumb({ parent, title }: BreadcrumbProps) {
   return (
-    <div className="flex items-center gap-2 min-w-0 overflow-hidden text-[13px]">
+    <div className="flex items-center gap-2 min-w-0 overflow-hidden text-ui">
       <span className="text-text-label whitespace-nowrap flex-none">{parent}</span>
       <span className="text-border-hover">/</span>
-      <span className="text-fg-1 font-semibold text-[14px] truncate">{title}</span>
+      <span className="text-fg-1 font-semibold text-body truncate">{title}</span>
     </div>
   );
 }

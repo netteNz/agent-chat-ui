@@ -633,6 +633,15 @@ export function useAgentChat({
     setActiveMenuIndex(0);
   }, []);
 
+  /** Put text in the composer without sending (empty-state starters). */
+  const fillDraft = React.useCallback(
+    (text: string) => {
+      handleDraftChange(text);
+      focusComposer();
+    },
+    [handleDraftChange, focusComposer],
+  );
+
   const menuItems: PopoverMenuItem[] = React.useMemo(() => {
     if (popMode !== 'mention') return [];
     const query = (draft.match(/@([\w.-]*)$/)?.[1] ?? '').toLowerCase();
@@ -840,6 +849,7 @@ export function useAgentChat({
     runningConvIds: Object.keys(activeRuns),
     draft,
     handleDraftChange,
+    fillDraft,
     handleComposerKeyDown,
     sendDraft,
     submitPrompt,

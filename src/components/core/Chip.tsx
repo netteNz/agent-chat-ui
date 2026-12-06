@@ -35,7 +35,7 @@ export function Chip({
     <span
       style={style}
       className={[
-        'inline-flex items-center gap-[6px] rounded-sm bg-surface-active text-fg-3 font-mono text-[11.5px] whitespace-nowrap',
+        'inline-flex items-center gap-[6px] rounded-sm bg-surface-active text-fg-3 font-mono text-code whitespace-nowrap',
         onRemove ? 'h-[26px] pl-2 pr-1' : 'h-[24px] px-2',
         className,
       ].filter(Boolean).join(' ')}

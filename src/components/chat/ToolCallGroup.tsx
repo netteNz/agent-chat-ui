@@ -9,7 +9,7 @@ export interface ToolCall {
   name: string;
   /** What it acted on: "fct_orders ⋈ dim_accounts". */
   target?: string;
-  /** Result summary: "6 rows · 48.2 MB". */
+  /** Result summary: "6 rows". */
   summary?: string;
   duration?: string;
   status?: 'running' | 'done' | 'failed' | 'cancelled';
@@ -31,10 +31,10 @@ export interface ToolCallGroupProps {
 function CodeBox({ title, children }: { title: string; children: string }) {
   return (
     <div className="flex flex-col gap-1">
-      <span className="text-[11px] tracking-[0.08em] uppercase font-semibold text-text-label">
+      <span className="text-meta font-semibold text-text-label">
         {title}
       </span>
-      <pre className="m-0 px-3 py-[10px] bg-surface-code border border-rule rounded-md font-mono text-[12px] leading-[1.6] text-fg-3 whitespace-pre-wrap max-h-[220px] overflow-auto">
+      <pre className="m-0 px-3 py-[10px] bg-surface-code border border-rule rounded-md font-mono text-code leading-[1.6] text-fg-3 whitespace-pre-wrap max-h-[220px] overflow-auto">
         {children}
       </pre>
     </div>
@@ -81,7 +81,7 @@ export function ToolCallRow({
         ? 'Cancelled'
         : st === 'failed'
           ? 'Failed'
-          : [call.summary, call.duration].filter(Boolean).join(' · ');
+          : [call.summary, call.duration].filter(Boolean).join(', ');
 
   return (
     <div className={['relative', first ? 'border-t-0' : 'border-t border-rule'].join(' ')}>
@@ -90,7 +90,7 @@ export function ToolCallRow({
         onClick={handleToggle}
         aria-expanded={open}
         className={[
-          'focus-inset w-full flex items-center gap-[10px] px-[10px] py-2 border-0 text-inherit font-sans cursor-pointer text-left min-w-0 transition-colors duration-150',
+          'focus-inset w-full flex items-center gap-[10px] px-[10px] py-2 border-0 text-inherit font-sans cursor-pointer text-left min-w-0 transition-colors duration-(--dur-fast)',
           open ? 'bg-surface-raised' : 'bg-transparent hover:bg-surface-hover',
         ].join(' ')}
       >
@@ -111,13 +111,13 @@ export function ToolCallRow({
             <Icon name="check" size={14} color="var(--text-muted)" />
           </span>
         )}
-        <span className="font-mono text-[12.5px] text-fg-1 whitespace-nowrap">
+        <span className="font-mono text-mono-ui text-fg-1 whitespace-nowrap">
           {call.name}
         </span>
-        <span className="flex-1 min-w-0 text-[12.5px] text-text-muted truncate">
+        <span className="flex-1 min-w-0 text-meta text-text-muted truncate">
           {call.target}
         </span>
-        <span className="text-[12px] text-text-label whitespace-nowrap tabular-nums">
+        <span className="text-meta text-text-label whitespace-nowrap tabular-nums">
           {statusText}
         </span>
         <Icon
@@ -170,11 +170,11 @@ export function ToolCallGroup({
   const running = calls.some((c) => c.status === 'running');
   return (
     <div className="border border-rule rounded-lg overflow-hidden bg-surface-pane flex flex-col">
-      <div className="flex items-center gap-2 px-[10px] py-[7px] border-b border-rule text-[11px] tracking-[0.08em] uppercase font-semibold text-text-label">
+      <div className="flex items-center gap-2 px-[10px] py-[7px] border-b border-rule text-meta font-semibold text-text-label">
         <Icon name="wrench" size={12} />
         <span>
           {calls.length} {calls.length === 1 ? 'step' : 'steps'}
-          {running ? ' · running' : ''}
+          {running ? ', running' : ''}
         </span>
       </div>
       {calls.map((c, i) => {

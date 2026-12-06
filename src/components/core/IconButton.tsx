@@ -10,6 +10,8 @@ export interface IconButtonProps {
   /** ghost (default), outline (bordered toolbar), accent (send). */
   variant?: 'ghost' | 'outline' | 'accent';
   active?: boolean;
+  /** accent tints a ghost button with the accent text colour (a toggled-on state, e.g. In context). */
+  tone?: 'default' | 'accent';
   disabled?: boolean;
   onClick?: (e: React.MouseEvent<HTMLButtonElement>) => void;
   iconSize?: number;
@@ -23,6 +25,7 @@ export function IconButton({
   size = 32,
   variant = 'ghost',
   active = false,
+  tone = 'default',
   disabled = false,
   onClick,
   iconSize,
@@ -43,7 +46,7 @@ export function IconButton({
           ? 'bg-surface-active text-fg-1'
           : [
               'bg-transparent',
-              size >= 40 ? 'text-text-label' : 'text-text-muted',
+              tone === 'accent' ? 'text-accent-text' : size >= 40 ? 'text-text-label' : 'text-text-muted',
               'hover:enabled:bg-surface-active hover:enabled:text-fg-1',
             ].join(' '),
       ].join(' ');
@@ -66,7 +69,7 @@ export function IconButton({
         !isAccent && disabled ? 'opacity-45' : '',
         radiusClass,
         variantClasses,
-        'transition-colors duration-150',
+        'transition-colors duration-(--dur-fast)',
         className,
       ].filter(Boolean).join(' ')}
     >

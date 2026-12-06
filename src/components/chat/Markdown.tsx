@@ -45,18 +45,18 @@ const components: Components = {
     <p className="m-0 text-body leading-[1.65] text-text-body [text-wrap:pretty]">{children}</p>
   ),
   h1: ({ children }) => (
-    <h3 className="m-0 mt-[6px] text-[17px] leading-[1.3] font-bold text-fg-1">{children}</h3>
+    <h3 className="m-0 mt-[6px] text-heading leading-[1.3] font-bold text-fg-1">{children}</h3>
   ),
   h2: ({ children }) => (
-    <h3 className="m-0 mt-[6px] text-[15px] leading-[1.3] font-bold tracking-[-0.005em] text-fg-1">
+    <h3 className="m-0 mt-[6px] text-heading leading-[1.3] font-bold tracking-[-0.005em] text-fg-1">
       {children}
     </h3>
   ),
   h3: ({ children }) => (
-    <h4 className="m-0 mt-[4px] text-[14px] leading-[1.3] font-bold text-fg-1">{children}</h4>
+    <h4 className="m-0 mt-[4px] text-body leading-[1.3] font-bold text-fg-1">{children}</h4>
   ),
   h4: ({ children }) => (
-    <h5 className="m-0 text-[13.5px] leading-[1.3] font-semibold text-fg-1">{children}</h5>
+    <h5 className="m-0 text-ui leading-[1.3] font-semibold text-fg-1">{children}</h5>
   ),
   strong: ({ children }) => <strong className="font-semibold text-fg-1">{children}</strong>,
   ul: ({ children }) => <ul className="m-0 pl-5 flex flex-col gap-2 list-disc text-text-body">{children}</ul>,
@@ -80,17 +80,22 @@ const components: Components = {
       );
     }
     const host = hostOf(href);
+    // Screen readers get the destination too, since the visible host sits outside the anchor.
+    const text = React.Children.toArray(children).every((c) => typeof c === 'string')
+      ? React.Children.toArray(children).join('')
+      : undefined;
     return (
       <>
         <a
           href={href}
           target="_blank"
           rel="noopener noreferrer"
+          aria-label={text && host ? `${text} (opens ${host} in a new tab)` : undefined}
           className="text-accent-text underline underline-offset-2"
         >
           {children}
         </a>
-        {host && <span className="ml-1 text-[11px] text-text-muted">↗ {host}</span>}
+        {host && <span className="ml-1 text-meta text-text-muted">{host}</span>}
       </>
     );
   },
@@ -109,7 +114,7 @@ const components: Components = {
     ) : null,
   // Fenced blocks arrive as <pre><code>; inline code has no <pre> parent.
   pre: ({ children }) => (
-    <pre className="m-0 px-3 py-[10px] bg-surface-code border border-rule rounded-md font-mono text-[12px] leading-[1.6] text-fg-3 whitespace-pre overflow-auto">
+    <pre className="m-0 px-3 py-[10px] bg-surface-code border border-rule rounded-md font-mono text-code leading-[1.6] text-fg-3 whitespace-pre overflow-auto">
       {children}
     </pre>
   ),
@@ -117,7 +122,7 @@ const components: Components = {
     className?.startsWith('language-') ? (
       <code className={className}>{children}</code>
     ) : (
-      <code className="px-[5px] py-[1px] rounded-xs bg-surface-active font-mono text-[12.5px] text-fg-2">
+      <code className="px-[5px] py-[1px] rounded-xs bg-surface-active font-mono text-mono-ui text-fg-2">
         {children}
       </code>
     ),

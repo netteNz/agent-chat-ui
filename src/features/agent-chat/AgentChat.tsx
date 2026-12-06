@@ -26,6 +26,11 @@ export function AgentChat({
   // Compact (<900px): the inspector floats over the thread as a sheet instead of taking a column.
   const sheet = chat.compact && chat.effectiveInspOpen;
   const { setInspOpen } = chat;
+
+  // Tab title follows the agent; index.html carries the static fallback.
+  React.useEffect(() => {
+    document.title = chat.agent?.name ?? 'Agent Chat';
+  }, [chat.agent?.name]);
   const closeInspector = () => setInspOpen(false);
   React.useEffect(() => {
     if (!sheet) return;
@@ -57,7 +62,7 @@ export function AgentChat({
         gridTemplateColumns,
         transition: 'grid-template-columns var(--dur-med) var(--ease-in-out)',
       }}
-      className="w-full grid grid-rows-[minmax(0,1fr)] bg-surface-app text-fg-1 font-sans text-[13px] leading-[1.45] overflow-hidden relative"
+      className="w-full grid grid-rows-[minmax(0,1fr)] bg-surface-app text-fg-1 font-sans text-ui leading-[1.45] overflow-hidden relative"
     >
       <input
         ref={chat.fileInputRef}
@@ -68,6 +73,7 @@ export function AgentChat({
         onChange={chat.handleFileInput}
       />
       <NavRail
+        agentName={agentName}
         histOpen={chat.effectiveHistOpen}
         inspOpen={chat.effectiveInspOpen}
         activeTab={chat.tab}
@@ -141,6 +147,7 @@ export function AgentChat({
           feedback={chat.feedback}
           onToggleFeedback={chat.toggleFeedback}
           onRetryTurn={chat.retryFromTurn}
+          onStarter={chat.fillDraft}
         />
       )}
 
@@ -158,7 +165,6 @@ export function AgentChat({
           overlay={sheet}
           tab={chat.tab}
           onTabChange={chat.setTab}
-          agentName={agentName}
           artifactTurn={chat.artifactTurn}
           traceTurn={chat.traceTurn}
           fullscreen={chat.inspFullscreen}

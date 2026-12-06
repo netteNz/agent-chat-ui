@@ -8,6 +8,7 @@ import { Icon } from '../../components/core/Icon.tsx';
 import { IconButton } from '../../components/core/IconButton.tsx';
 import { Breadcrumb, PaneHeader } from '../../components/panes/PaneHeader.tsx';
 import { AgentTurnView } from './AgentTurnView.tsx';
+import { starterPrompts } from './starters.ts';
 import type { AgentInfo } from './runtime/api.ts';
 import type { PopoverMenuItem, PopoverMode } from './state/useAgentChat.ts';
 import type { AgentTurn, LayoutMode, QueueItem, Turn } from './types.ts';
@@ -71,6 +72,8 @@ export interface ThreadPaneProps {
   feedback: Record<string, 'up' | 'down' | null>;
   onToggleFeedback: (turnId: string, dir: 'up' | 'down') => void;
   onRetryTurn: (turnIndex: number) => void;
+  /** Empty-state starter chosen: fill the composer (does not send). */
+  onStarter: (text: string) => void;
 }
 
 function Notice({ children, tone = 'error' }: { children: React.ReactNode; tone?: 'error' | 'info' }) {
@@ -78,7 +81,7 @@ function Notice({ children, tone = 'error' }: { children: React.ReactNode; tone?
     <div
       role={tone === 'error' ? 'alert' : 'status'}
       className={[
-        'flex items-start gap-2 rounded-lg border bg-surface-raised px-3 py-[10px] text-[13px] text-fg-2',
+        'flex items-start gap-2 rounded-lg border bg-surface-raised px-3 py-[10px] text-ui text-fg-2',
         tone === 'error' ? 'border-loss' : 'border-border',
       ].join(' ')}
     >
@@ -144,6 +147,7 @@ export function ThreadPane({
   feedback,
   onToggleFeedback,
   onRetryTurn,
+  onStarter,
 }: ThreadPaneProps) {
   const squeezed = layout === 'artifact-first' && inspOpen;
   const threadMax = layout === 'focus' || !inspOpen ? 'var(--thread-max)' : '100%';
@@ -152,6 +156,7 @@ export function ThreadPane({
   const narrowThread = useNarrow(threadRef, 640);
   const threadPad = squeezed ? 'var(--space-5)' : 'var(--space-7)';
   const agentName = agent?.name ?? 'Agent';
+  const starters = React.useMemo(() => starterPrompts(agent), [agent]);
 
   // Screen-reader status: announce the run starting and finishing, never individual tokens.
   const [announcement, setAnnouncement] = React.useState('');
@@ -201,7 +206,7 @@ export function ThreadPane({
                     tabIndex={active ? 0 : -1}
                     onClick={() => onLayoutChange(opt.value)}
                     className={[
-                      'focus-inset h-[26px] px-[7px] border-0 font-sans text-[11.5px] font-semibold cursor-pointer transition-colors duration-150',
+                      'focus-inset h-[26px] px-[7px] border-0 font-sans text-meta font-semibold cursor-pointer transition-colors duration-(--dur-fast)',
                       active
                         ? 'bg-accent text-text-on-accent'
                         : 'bg-surface-pane text-fg-3 hover:bg-surface-hover hover:text-fg-1',
@@ -228,7 +233,7 @@ export function ThreadPane({
         )}
         <Breadcrumb parent={breadcrumbParent} title={title} />
         {running && (
-          <span className="inline-flex items-center gap-[6px] rounded-sm h-6 px-2 bg-surface-hover text-fg-3 text-[12px] whitespace-nowrap">
+          <span className="inline-flex items-center gap-[6px] rounded-sm h-6 px-2 bg-surface-hover text-fg-3 text-meta whitespace-nowrap">
             <Icon name="loader-circle" size={12} spin color="var(--accent)" />
             <span>Working</span>
           </span>
@@ -256,9 +261,9 @@ export function ThreadPane({
           {threadLoading && <Notice tone="info">Loading conversation…</Notice>}
 
           {turns.length === 0 && !threadLoading && !threadError && (
-            <div className="pt-14 flex flex-col gap-5">
+            <div className="pt-14 flex flex-col gap-6">
               <div className="flex flex-col gap-[10px]">
-                <h1 className="m-0 text-[32px] leading-[1.1] font-extrabold tracking-[-0.02em] text-fg-1">
+                <h1 className="m-0 text-display leading-[1.1] font-extrabold tracking-[-0.02em] text-fg-1">
                   {agent ? agent.name : 'Connecting…'}
                 </h1>
                 {agent?.description && (
@@ -268,22 +273,28 @@ export function ThreadPane({
                 )}
               </div>
 
-              {agent && (agent.model || agent.tools.length > 0) && (
-                <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-text-muted">
-                  {agent.model && (
-                    <>
-                      <Icon name="brain" size={14} />
-                      <span className="font-mono">{agent.model}</span>
-                    </>
-                  )}
-                  {agent.tools.map((t, i) => (
-                    <span key={`${t.type}:${t.label}:${i}`} className="inline-flex items-center gap-1">
-                      <span className="text-border-hover">·</span>
-                      <Icon name="wrench" size={12} />
-                      <span>{t.label}</span>
-                    </span>
+              {/* Starters are generated from the agent's real tools. They only fill the composer;
+                  the user reads and sends. */}
+              {agent && starters.length > 0 && (
+                <ul className="m-0 p-0 list-none flex flex-col items-start gap-1">
+                  {starters.map((text) => (
+                    <li key={text}>
+                      <button
+                        type="button"
+                        onClick={() => onStarter(text)}
+                        className="focus-inset bg-transparent border-0 p-0 py-1 text-ui text-fg-3 hover:text-fg-1 font-sans text-left cursor-pointer transition-colors duration-(--dur-fast)"
+                      >
+                        {text}
+                      </button>
+                    </li>
                   ))}
-                </div>
+                </ul>
+              )}
+
+              {agent && (agent.model || agent.tools.length > 0) && (
+                <p className="m-0 text-meta text-text-muted">
+                  {[agent.model, ...agent.tools.map((t) => t.label)].filter(Boolean).join(', ')}
+                </p>
               )}
             </div>
           )}
@@ -301,7 +312,7 @@ export function ThreadPane({
                 >
                   <UserMessage context={turn.context}>{turn.text}</UserMessage>
                   {turn.time && (
-                    <span className="text-[11.5px] tabular-nums text-text-label">{turn.time}</span>
+                    <span className="text-meta tabular-nums text-text-label">{turn.time}</span>
                   )}
                 </article>
               );
@@ -338,7 +349,7 @@ export function ThreadPane({
           <button
             type="button"
             onClick={onJumpToLatest}
-            className="absolute left-1/2 -translate-x-1/2 bottom-full mb-2 z-[4] inline-flex items-center gap-[6px] h-8 px-3 rounded-full border border-border-hover bg-surface-raised text-fg-1 font-sans text-[13px] font-semibold cursor-pointer shadow-popover hover:bg-surface-active transition-colors duration-150"
+            className="absolute left-1/2 -translate-x-1/2 bottom-full mb-2 z-[4] inline-flex items-center gap-[6px] h-8 px-3 rounded-full border border-border-hover bg-surface-raised text-fg-1 font-sans text-ui font-semibold cursor-pointer shadow-popover hover:bg-surface-active transition-colors duration-(--dur-fast)"
           >
             <Icon name="arrow-down" size={14} />
             Jump to latest

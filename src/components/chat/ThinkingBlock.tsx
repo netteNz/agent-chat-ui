@@ -47,7 +47,7 @@ export function ThinkingBlock({
         type="button"
         onClick={handleToggle}
         aria-expanded={isOpen}
-        className="inline-flex items-center gap-[6px] bg-transparent border-0 py-[2px] px-0 text-text-muted hover:text-fg-1 font-sans text-[13px] cursor-pointer transition-colors duration-150"
+        className="inline-flex items-center gap-[6px] bg-transparent border-0 py-[2px] px-0 text-text-muted hover:text-fg-1 font-sans text-ui cursor-pointer transition-colors duration-(--dur-fast)"
       >
         {live ? (
           <Icon name="loader-circle" size={14} spin color="var(--accent)" />
@@ -65,7 +65,7 @@ export function ThinkingBlock({
         />
       </button>
       <Collapse open={isOpen}>
-        <div className="mt-2 py-[2px] pl-[14px] border-l border-border text-[13.5px] leading-[1.6] text-text-muted [text-wrap:pretty]">
+        <div className="mt-2 py-[2px] pl-[14px] border-l border-border text-ui leading-[1.6] text-text-muted [text-wrap:pretty]">
           {children}
         </div>
       </Collapse>

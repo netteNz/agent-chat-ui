@@ -103,7 +103,7 @@ export function AgentTurnView({
             >
               {/* Summaries arrive as markdown (bold headings per step). Same safe renderer as
                   the answer; descendant overrides keep it in the muted thinking tone. */}
-              <div className="[&_p]:text-[13.5px] [&_p]:text-text-muted [&_li]:text-[13.5px] [&_li]:text-text-muted [&_strong]:text-fg-3">
+              <div className="[&_p]:text-ui [&_p]:text-text-muted [&_li]:text-ui [&_li]:text-text-muted [&_strong]:text-fg-3">
                 <Markdown>{turn.reasoning.text}</Markdown>
               </div>
             </ThinkingBlock>
@@ -147,7 +147,7 @@ export function AgentTurnView({
 
         {turn.citations.length > 0 && (
           <LedgerRow narrow={narrow}>
-            <ul className="m-0 p-0 list-none flex flex-wrap gap-2 text-[12px]">
+            <ul className="m-0 p-0 list-none flex flex-wrap gap-2 text-meta">
               {turn.citations.map((c, i) => {
                 const label = c.title ?? c.url ?? c.fileId ?? 'Source';
                 const host = hostOf(c.url);
@@ -162,18 +162,19 @@ export function AgentTurnView({
                       >
                         <Icon name="file-text" size={11} />
                         {label}
-                        <span className="text-[11px] text-text-muted">Open in Obsidian</span>
+                        <span className="text-meta text-text-muted">Open in Obsidian</span>
                       </a>
                     ) : safe ? (
                       <a
                         href={c.url}
                         target="_blank"
                         rel="noopener noreferrer"
+                        aria-label={`${label} (opens ${host} in a new tab)`}
                         className="inline-flex items-center gap-1 rounded-sm bg-surface-active px-2 h-6 text-fg-3 hover:text-fg-1"
                       >
                         <Icon name="external-link" size={11} />
                         {label}
-                        <span className="text-[11px] text-text-muted">↗ {host}</span>
+                        <span className="text-meta text-text-muted">{host}</span>
                       </a>
                     ) : (
                       <span className="inline-flex items-center gap-1 rounded-sm bg-surface-active px-2 h-6 text-fg-3">
@@ -192,7 +193,7 @@ export function AgentTurnView({
           <LedgerRow narrow={narrow} cell={ledger.state === 'failed' ? ledger.footer : undefined}>
             {/* What happened + what to do: a plain sentence and Retry; the raw (often technical)
                 message is tucked behind "Details". */}
-            <div role="alert" className="flex flex-col gap-1 text-[13px] text-fg-2">
+            <div role="alert" className="flex flex-col gap-1 text-ui text-fg-2">
               <div className="flex items-center gap-[10px] flex-wrap">
                 <Icon name="triangle-alert" size={14} color="var(--loss)" />
                 <span>This response didn’t finish.</span>
@@ -217,7 +218,7 @@ export function AgentTurnView({
 
         {turn.status === 'cancelled' && (
           <LedgerRow narrow={narrow} cell={ledger.footer}>
-            <div className="flex items-center gap-[10px] text-[13px] text-text-muted">
+            <div className="flex items-center gap-[10px] text-ui text-text-muted">
               <Icon name="square" size={12} />
               <span>Stopped by you</span>
               <Button
@@ -234,7 +235,7 @@ export function AgentTurnView({
 
         {turn.status === 'incomplete' && (
           <LedgerRow narrow={narrow} cell={ledger.footer}>
-            <div className="text-[13px] text-text-muted">
+            <div className="text-ui text-text-muted">
               The response was cut off before it finished.
             </div>
           </LedgerRow>
@@ -254,14 +255,14 @@ export function AgentTurnView({
                 label="Good response"
                 size={28}
                 onClick={() => onToggleFeedback(turn.id, 'up')}
-                style={fbState === 'up' ? { color: 'var(--accent-text)' } : undefined}
+                tone={fbState === 'up' ? 'accent' : 'default'}
               />
               <IconButton
                 icon="thumbs-down"
                 label="Bad response"
                 size={28}
                 onClick={() => onToggleFeedback(turn.id, 'down')}
-                style={fbState === 'down' ? { color: 'var(--accent-text)' } : undefined}
+                tone={fbState === 'down' ? 'accent' : 'default'}
               />
               <IconButton
                 icon="rotate-ccw"

@@ -17,7 +17,6 @@ export interface InspectorPaneProps {
   overlay?: boolean;
   tab: InspectorTab;
   onTabChange: (tab: InspectorTab) => void;
-  agentName: string;
   artifactTurn: AgentTurn | null;
   traceTurn: AgentTurn | null;
   fullscreen: boolean;
@@ -108,14 +107,13 @@ function download(filename: string, text: string) {
 }
 
 const Empty = ({ children }: { children: string }) => (
-  <div className="p-5 text-[13px] leading-[1.6] text-text-muted">{children}</div>
+  <div className="p-5 text-ui leading-[1.6] text-text-muted">{children}</div>
 );
 
 export function InspectorPane({
   overlay = false,
   tab,
   onTabChange,
-  agentName,
   artifactTurn,
   traceTurn,
   fullscreen,
@@ -173,16 +171,15 @@ export function InspectorPane({
             <>
               <div className="flex-none pt-4 px-5 pb-[14px] flex flex-col gap-3 border-b-2 border-rule-strong">
                 <div className="flex flex-col gap-1">
-                  <span className="text-[11px] tracking-[0.08em] uppercase font-semibold text-accent-text">
-                    Answer
-                  </span>
-                  <h2 className="m-0 text-[20px] leading-[1.2] font-extrabold tracking-[-0.015em] text-fg-1">
+                  <h2 className="m-0 text-title leading-[1.2] font-extrabold tracking-[-0.015em] text-fg-1">
                     {title}
                   </h2>
-                  <span className="text-[12.5px] text-text-muted">
-                    {[agentName, artifactTurn.time, `${artifactTurn.citations.length} sources`]
-                      .filter(Boolean)
-                      .join(' · ')}
+                  <span className="flex gap-3 text-meta text-text-muted">
+                    {artifactTurn.time && <span>{artifactTurn.time}</span>}
+                    <span>
+                      {artifactTurn.citations.length}{' '}
+                      {artifactTurn.citations.length === 1 ? 'source' : 'sources'}
+                    </span>
                   </span>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
@@ -216,8 +213,8 @@ export function InspectorPane({
                 <article className="max-w-[680px] flex flex-col gap-[14px]">
                   <Markdown>{artifactTurn.text}</Markdown>
                   {artifactTurn.citations.length > 0 && (
-                    <div className="mt-[6px] pt-3 border-t border-rule text-[12px] leading-[1.7] text-text-label">
-                      <div className="text-[11px] tracking-[0.08em] uppercase font-semibold mb-1">
+                    <div className="mt-[6px] pt-3 border-t border-rule text-meta leading-[1.7] text-text-label">
+                      <div className="text-meta font-semibold mb-1">
                         Sources
                       </div>
                       {artifactTurn.citations.map((c, i) => (
@@ -235,11 +232,12 @@ export function InspectorPane({
                               href={c.url}
                               target="_blank"
                               rel="noopener noreferrer"
+                              aria-label={`${c.title ?? c.url} (opens ${hostOf(c.url)} in a new tab)`}
                               className="text-accent-text underline underline-offset-2"
                             >
                               {c.title ?? c.url}
                             </a>
-                            <span className="ml-1 text-[11px]">↗ {hostOf(c.url)}</span>
+                            <span className="ml-1 text-meta">{hostOf(c.url)}</span>
                             </>
                           ) : (
                             <span>{c.title ?? c.fileId}</span>
@@ -262,16 +260,10 @@ export function InspectorPane({
           ) : (
             <>
               <div className="px-5 py-4 flex flex-col gap-3 border-b-2 border-rule-strong">
-                <div className="flex items-center gap-2 text-[12.5px] text-text-muted flex-wrap">
-                  <span className="font-mono text-fg-2">{traceTurn.runId ?? 'pending'}</span>
-                  {traceTurn.startedAt != null && (
-                    <>
-                      <span className="text-border-hover">·</span>
-                      <span>Started {clock(traceTurn.startedAt)}</span>
-                    </>
-                  )}
-                  <span className="text-border-hover">·</span>
+                <div className="flex items-center gap-x-3 gap-y-1 text-meta text-text-muted flex-wrap">
                   <span className="text-fg-2 capitalize">{traceTurn.status.replace('_', ' ')}</span>
+                  {traceTurn.startedAt != null && <span>Started {clock(traceTurn.startedAt)}</span>}
+                  <span className="text-fg-5">{traceTurn.runId ?? 'pending'}</span>
                 </div>
 
                 {/* Gap-on-rule 4-tile trace summary grid */}
@@ -283,14 +275,14 @@ export function InspectorPane({
                     { label: 'Output tokens', value: traceTurn.usage ? traceTurn.usage.output.toLocaleString() : '—' },
                   ].map((stat) => (
                     <div key={stat.label} className="bg-surface-pane px-3 py-[10px] flex flex-col gap-[2px]">
-                      <span className="text-[11.5px] text-text-label">{stat.label}</span>
-                      <span className="text-[17px] font-bold text-fg-1 tabular-nums">{stat.value}</span>
+                      <span className="text-meta text-text-label">{stat.label}</span>
+                      <span className="text-heading font-bold text-fg-1 tabular-nums">{stat.value}</span>
                     </div>
                   ))}
                 </div>
               </div>
 
-              <div className="flex justify-between px-5 pt-[10px] pb-1 text-[11px] text-text-faint tabular-nums">
+              <div className="flex justify-between px-5 pt-[10px] pb-1 text-meta text-text-faint tabular-nums">
                 {[0, 0.25, 0.5, 0.75, 1].map((f) => (
                   <span key={f}>{(trace.total * f).toFixed(1)}s</span>
                 ))}
@@ -348,7 +340,7 @@ export function InspectorPane({
               />
             ))}
             {shownFiles.length === 0 && (
-              <div className="px-2 py-4 flex flex-col gap-2 text-[13px] text-text-muted">
+              <div className="px-2 py-4 flex flex-col gap-2 text-ui text-text-muted">
                 <span className="inline-flex items-center gap-2">
                   <Icon name="paperclip" size={14} />
                   {files.length === 0 ? 'No files yet.' : 'No files match.'}

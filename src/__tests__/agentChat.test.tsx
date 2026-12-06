@@ -316,7 +316,7 @@ describe('AgentChat streaming turns', () => {
     act(() => run.emit({ type: 'tool_started', id: 't1', kind: 'function', name: 'slow_tool' }));
 
     await user.type(await screen.findByPlaceholderText(/Add a follow-up/), 'Queued second{Enter}');
-    expect(screen.getByText('Queued · 1')).toBeInTheDocument();
+    expect(screen.getByText('1 queued')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Stop' }));
     expect(fake.runtime.cancel).toHaveBeenCalledWith(run.runId);
@@ -335,11 +335,11 @@ describe('AgentChat streaming turns', () => {
     const convA = first.convId;
 
     await user.type(await screen.findByPlaceholderText(/Add a follow-up/), 'Queued for A{Enter}');
-    expect(screen.getByText('Queued · 1')).toBeInTheDocument();
+    expect(screen.getByText('1 queued')).toBeInTheDocument();
 
     // Switch to a fresh chat; the queue is per-conversation and is hidden here.
     await user.click(screen.getByRole('button', { name: /New chat/ }));
-    expect(screen.queryByText('Queued · 1')).not.toBeInTheDocument();
+    expect(screen.queryByText('1 queued')).not.toBeInTheDocument();
 
     act(() => first.finish());
     await waitFor(() => expect(fake.runs).toHaveLength(2), { timeout: 2000 });
@@ -372,7 +372,7 @@ describe('AgentChat markdown safety', () => {
     expect(container.querySelector('img')).toBeNull();
     expect((window as unknown as { __pwned?: number }).__pwned).toBeUndefined();
 
-    const good = pane().getAllByRole('link', { name: 'docs' })[0]!;
+    const good = pane().getAllByRole('link', { name: /^docs/ })[0]!;
     expect(good).toHaveAttribute('target', '_blank');
     expect(good).toHaveAttribute('rel', 'noopener noreferrer');
     // react-markdown's default URL transform strips javascript: hrefs.
@@ -404,7 +404,7 @@ describe('AgentChat inspector and files', () => {
     await user.click(await screen.findByRole('button', { name: 'Open in inspector' }));
     const inspector = screen.getByLabelText('Inspector');
     expect(within(inspector).getAllByRole('heading', { name: 'Findings' }).length).toBeGreaterThan(0);
-    expect(within(inspector).getByRole('link', { name: 'Source doc' })).toHaveAttribute(
+    expect(within(inspector).getByRole('link', { name: /^Source doc/ })).toHaveAttribute(
       'rel',
       'noopener noreferrer',
     );
@@ -503,9 +503,9 @@ describe('AgentChat inspector and files', () => {
 
     const upBtn = screen.getByRole('button', { name: 'Good response' });
     await user.click(upBtn);
-    expect(upBtn).toHaveStyle({ color: 'var(--accent-text)' });
+    expect(upBtn).toHaveClass('text-accent-text');
     await user.click(upBtn);
-    expect(upBtn).not.toHaveStyle({ color: 'var(--accent-text)' });
+    expect(upBtn).not.toHaveClass('text-accent-text');
 
     await user.keyboard('{Meta>}n{/Meta}');
     expect(screen.getByRole('heading', { name: 'Test Agent' })).toBeInTheDocument();
@@ -612,5 +612,34 @@ describe('AgentChat run ledger', () => {
     act(() => triggerResizeObserverWidth(500));
     // Exactly one place carries the figures: the inline line, not a gutter cell.
     expect(await screen.findAllByText('120 tokens')).toHaveLength(1);
+  });
+});
+
+describe('AgentChat empty state', () => {
+  it('offers starters built from the agent tools; picking one fills the composer without sending', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime({
+      agent: {
+        name: 'Test Agent',
+        description: 'Answers test questions.',
+        model: 'gpt-test',
+        tools: [
+          { type: 'function', label: 'vault_search' },
+          { type: 'function', label: 'vault_search' },
+          { type: 'mcp', label: 'docs' },
+        ],
+      },
+    });
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+
+    // Duplicate tool labels collapse to one starter.
+    const starter = screen.getByRole('button', { name: /vault search/ });
+    expect(screen.getAllByRole('button', { name: /Show me what you can do/ })).toHaveLength(2);
+    await user.click(starter);
+    expect(screen.getByRole('combobox', { name: 'Message' })).toHaveValue(
+      'Show me what you can do with vault search.',
+    );
+    expect(fake.runtime.startTurn).not.toHaveBeenCalled();
   });
 });

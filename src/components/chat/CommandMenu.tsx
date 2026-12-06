@@ -39,7 +39,7 @@ export function CommandMenu({
       className="animate-ds-pop bg-surface-message border border-border rounded-xl py-1 shadow-popover max-h-[300px] overflow-auto"
     >
       {title && (
-        <div className="px-3 pt-2 pb-[6px] text-[11px] tracking-[0.08em] uppercase font-semibold text-text-label">
+        <div className="px-3 pt-2 pb-[6px] text-meta font-semibold text-text-label">
           {title}
         </div>
       )}
@@ -58,19 +58,19 @@ export function CommandMenu({
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => onPick?.(it)}
             className={[
-              'w-full flex items-center gap-[10px] px-3 py-2 border-0 text-inherit font-sans text-left cursor-pointer transition-colors duration-150',
+              'w-full flex items-center gap-[10px] px-3 py-2 border-0 text-inherit font-sans text-left cursor-pointer transition-colors duration-(--dur-fast)',
               active ? 'bg-surface-active' : 'bg-transparent hover:bg-surface-active',
             ].join(' ')}
           >
             <Icon name={it.icon} size={15} color="var(--text-muted)" />
-            <span className="font-mono text-[12.5px] text-fg-1 whitespace-nowrap">
+            <span className="font-mono text-mono-ui text-fg-1 whitespace-nowrap">
               {it.name}
             </span>
-            <span className="flex-1 min-w-0 text-[12.5px] text-text-muted truncate">
+            <span className="flex-1 min-w-0 text-meta text-text-muted truncate">
               {it.desc}
             </span>
             {it.hint && (
-              <span className="text-[11.5px] text-text-faint whitespace-nowrap">
+              <span className="text-meta text-text-faint whitespace-nowrap">
                 {it.hint}
               </span>
             )}
@@ -78,7 +78,7 @@ export function CommandMenu({
         );
       })}
       {items.length === 0 && (
-        <div className="px-3 pt-2 pb-3 text-[13px] text-text-label">No matches</div>
+        <div className="px-3 pt-2 pb-3 text-ui text-text-label">No matches</div>
       )}
     </div>
   );

@@ -44,14 +44,14 @@ export function BarChart({
         <div className="flex items-end gap-3 flex-wrap">
           <div className="flex-1 min-w-0 flex flex-col gap-[2px]">
             {title && (
-              <h4 className="m-0 text-[14px] font-bold text-fg-1">{title}</h4>
+              <h4 className="m-0 text-body font-bold text-fg-1">{title}</h4>
             )}
             {subtitle && (
-              <span className="text-[12px] text-text-label">{subtitle}</span>
+              <span className="text-meta text-text-label">{subtitle}</span>
             )}
           </div>
           {series.length > 1 && (
-            <div className="flex gap-[14px] text-[12px] text-fg-4">
+            <div className="flex gap-[14px] text-meta text-fg-4">
               {series.map((s, i) => (
                 <span key={s.name} className="flex items-center gap-[6px]">
                   <span
@@ -76,7 +76,7 @@ export function BarChart({
             style={{ bottom: `${(t / m) * 100}%` }}
             className="absolute left-0 right-0 border-t border-dashed border-rule"
           >
-            <span className="absolute -left-[28px] -top-2 w-[22px] text-right text-[11px] text-text-faint tabular-nums">
+            <span className="absolute -left-[28px] -top-2 w-[22px] text-right text-meta text-text-faint tabular-nums">
               {t}
             </span>
           </div>
@@ -134,7 +134,7 @@ export function BarChart({
                     {showValues && (
                       <span
                         className={[
-                          'absolute bottom-full left-0 right-0 mb-1 text-center text-[11px] tabular-nums',
+                          'absolute bottom-full left-0 right-0 mb-1 text-center text-meta tabular-nums',
                           isLastSeries ? 'text-fg-1 font-semibold' : 'text-text-muted font-normal',
                         ].join(' ')}
                       >
@@ -163,8 +163,8 @@ export function BarChart({
             key={c}
             className={
               categories.length > 6
-                ? 'text-[10.5px] text-text-faint'
-                : 'text-[12px] text-fg-4'
+                ? 'text-meta text-text-faint'
+                : 'text-meta text-fg-4'
             }
           >
             {c}

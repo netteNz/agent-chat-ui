@@ -1,7 +1,9 @@
+import { BrandMark } from '../../components/core/BrandMark.tsx';
 import { IconButton } from '../../components/core/IconButton.tsx';
 import type { InspectorTab } from './types.ts';
 
 export interface NavRailProps {
+  agentName: string;
   histOpen: boolean;
   inspOpen: boolean;
   activeTab: InspectorTab;
@@ -10,6 +12,7 @@ export interface NavRailProps {
 }
 
 export function NavRail({
+  agentName,
   histOpen,
   inspOpen,
   activeTab,
@@ -21,9 +24,9 @@ export function NavRail({
       aria-label="Primary navigation"
       className="col-start-1 row-start-1 flex flex-col items-center gap-1 pt-[14px] pb-3 bg-surface-rail border-r-2 border-rule-strong min-h-0"
     >
-      <div
-        className="w-6 h-6 rounded-[7px] bg-accent mb-4 flex-none"
-      />
+      <div className="mb-4">
+        <BrandMark label={agentName} />
+      </div>
       <IconButton
         icon="message-square"
         label="Chats"

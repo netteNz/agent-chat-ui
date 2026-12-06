@@ -34,7 +34,7 @@ export function FileRow({
   return (
     <div
       style={{ paddingLeft: 4 + depth * 26 }}
-      className="flex items-center gap-2 min-h-[32px] pr-1 rounded-sm text-fg-3 hover:bg-surface-message transition-colors duration-150"
+      className="flex items-center gap-2 min-h-[32px] pr-1 rounded-sm text-fg-3 hover:bg-surface-message transition-colors duration-(--dur-fast)"
     >
       {expandable && (
         <button
@@ -54,14 +54,14 @@ export function FileRow({
       <Icon name={icon} size={14} color="var(--text-muted)" />
       <span
         className={[
-          'flex-1 min-w-0 text-[12.5px] text-fg-2 truncate',
+          'flex-1 min-w-0 text-meta text-fg-2 truncate',
           mono ? 'font-mono' : 'font-sans',
         ].join(' ')}
       >
         {name}
       </span>
       {meta && (
-        <span className="text-[11.5px] text-text-faint whitespace-nowrap tabular-nums">
+        <span className="text-meta text-text-faint whitespace-nowrap tabular-nums">
           {meta}
         </span>
       )}
@@ -71,7 +71,7 @@ export function FileRow({
           label={inContext ? 'In context' : 'Add to context'}
           size={26}
           onClick={onAdd}
-          style={inContext ? { color: 'var(--accent-text)' } : undefined}
+          tone={inContext ? 'accent' : 'default'}
         />
       )}
     </div>

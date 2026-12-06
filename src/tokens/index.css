@@ -65,9 +65,8 @@
   --color-surface-hover: var(--surface-hover);
   --color-surface-active: var(--surface-active);
   --color-surface-code: var(--surface-code);
-  --color-surface-card-hover: #191B1E;
-  --color-surface-starter: #0D0E10;
-  --color-surface-followup-hover: #111215;
+  --color-surface-card-hover: var(--ink-700);
+  --color-surface-followup-hover: var(--ink-800);
 
   --color-rule-strong: var(--rule-strong);
   --color-rule: var(--rule);

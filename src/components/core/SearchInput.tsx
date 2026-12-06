@@ -21,7 +21,7 @@ export function SearchInput({
       style={style}
       className={[
         'flex items-center gap-2 h-[34px] px-[10px] rounded-md bg-surface-app border border-rule text-text-faint',
-        'focus-within:border-accent transition-colors duration-150',
+        'focus-within:border-accent transition-colors duration-(--dur-fast)',
         className,
       ].filter(Boolean).join(' ')}
     >
@@ -31,7 +31,7 @@ export function SearchInput({
         value={value}
         onChange={(e) => onChange?.(e.target.value)}
         placeholder={placeholder}
-        className="flex-1 min-w-0 bg-transparent border-0 outline-none text-fg-1 font-sans text-[13px]"
+        className="flex-1 min-w-0 bg-transparent border-0 outline-none text-fg-1 font-sans text-ui"
       />
     </label>
   );

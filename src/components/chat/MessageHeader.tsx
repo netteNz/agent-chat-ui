@@ -15,15 +15,13 @@ export function MessageHeader({
 }: MessageHeaderProps) {
   const isAgent = role === 'agent';
   return (
-    <div className="flex items-center gap-2 text-[12px] text-text-label">
-      {isAgent ? (
-        <span className="inline-block w-[18px] h-[18px] rounded-[5px] bg-accent flex-none" />
-      ) : (
-        <span className="inline-flex items-center justify-center w-[18px] h-[18px] rounded-full bg-border text-fg-1 text-[8.5px] font-bold flex-none">
+    <div className="flex items-center gap-2 text-meta text-text-label">
+      {isAgent ? null : (
+        <span className="inline-flex items-center justify-center w-[18px] h-[18px] rounded-full bg-border text-fg-1 text-meta font-bold flex-none">
           {initials}
         </span>
       )}
-      <span className="text-fg-2 font-semibold text-[12.5px]">
+      <span className="text-fg-2 font-semibold text-meta">
         {name || (isAgent ? 'Agent' : 'You')}
       </span>
       {time && <span className="tabular-nums">{time}</span>}

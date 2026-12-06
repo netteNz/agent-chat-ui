@@ -41,7 +41,7 @@ export function SegmentedControl({
             aria-selected={active}
             onClick={() => onChange?.(o.value)}
             className={[
-              'flex items-center gap-[6px] h-[30px] px-[10px] border-0 cursor-pointer font-sans text-[12.5px] font-semibold transition-colors duration-150',
+              'flex items-center gap-[6px] h-[30px] px-[10px] border-0 cursor-pointer font-sans text-meta font-semibold transition-colors duration-(--dur-fast)',
               active
                 ? 'bg-accent text-text-on-accent'
                 : 'bg-surface-pane text-fg-3 hover:bg-surface-hover hover:text-fg-1',
