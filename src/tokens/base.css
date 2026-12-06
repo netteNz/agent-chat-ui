@@ -1,5 +1,7 @@
 @keyframes ds-spin { to { transform: rotate(360deg); } }
 @keyframes ds-blink { 50% { opacity: 0; } }
+/* live cursor on the run ledger rule: opacity only */
+@keyframes ds-breathe { from { opacity: 1; } to { opacity: 0.35; } }
 /* 2px bar sliding across a track (running state) */
 @keyframes ds-indeterminate { from { transform: translateX(-100%); } to { transform: translateX(350%); } }
 /* check-mark stroke draw (lucide paths live in a 24-unit viewBox; dasharray 24 is set on the path) */
@@ -18,6 +20,8 @@
     transition-duration: 0.001ms !important;
   }
   .animate-ds-spin { animation-duration: 1.6s !important; animation-iteration-count: infinite !important; }
+  /* the ledger cursor stays visible but still */
+  .ledger-cursor { animation: none !important; opacity: 1 !important; }
   /* indeterminate bar becomes a static 2px accent line */
   .ds-indeterminate-bar { animation: none !important; transform: none !important; width: 100% !important; }
 }

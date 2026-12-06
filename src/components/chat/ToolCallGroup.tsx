@@ -41,7 +41,7 @@ function CodeBox({ title, children }: { title: string; children: string }) {
   );
 }
 
-interface RowProps {
+export interface ToolCallRowProps {
   call: ToolCall;
   callKey: string;
   first: boolean;
@@ -50,14 +50,14 @@ interface RowProps {
   onOpenTrace?: (call: ToolCall) => void;
 }
 
-function Row({
+export function ToolCallRow({
   call,
   callKey,
   first,
   controlledOpen,
   onToggleControlled,
   onOpenTrace,
-}: RowProps) {
+}: ToolCallRowProps) {
   const [internalOpen, setInternalOpen] = React.useState(false);
   const open = controlledOpen ?? internalOpen;
   const st = call.status || 'done';
@@ -180,7 +180,7 @@ export function ToolCallGroup({
       {calls.map((c, i) => {
         const key = c.id || String(i);
         return (
-          <Row
+          <ToolCallRow
             key={key}
             callKey={key}
             call={c}

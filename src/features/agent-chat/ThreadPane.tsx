@@ -1,22 +1,16 @@
 import React from 'react';
-import { ApprovalRequest, ConsentRequest } from '../../components/chat/ApprovalRequest.tsx';
-import { formatValue } from '../../components/chat/formatValue.ts';
 import { CommandMenu } from '../../components/chat/CommandMenu.tsx';
 import { optionId } from '../../components/chat/menuIds.ts';
 import { Composer } from '../../components/chat/Composer.tsx';
-import { hostOf, isObsidianOpenUri } from '../../components/chat/links.ts';
-import { Markdown } from '../../components/chat/Markdown.tsx';
-import { MessageHeader } from '../../components/chat/MessageHeader.tsx';
-import { ThinkingBlock } from '../../components/chat/ThinkingBlock.tsx';
-import { ToolCallGroup, type ToolCall } from '../../components/chat/ToolCallGroup.tsx';
+import { useNarrow } from '../../components/chat/ledgerHooks.ts';
 import { UserMessage, type ContextRef } from '../../components/chat/UserMessage.tsx';
-import { Button } from '../../components/core/Button.tsx';
 import { Icon } from '../../components/core/Icon.tsx';
 import { IconButton } from '../../components/core/IconButton.tsx';
 import { Breadcrumb, PaneHeader } from '../../components/panes/PaneHeader.tsx';
+import { AgentTurnView } from './AgentTurnView.tsx';
 import type { AgentInfo } from './runtime/api.ts';
 import type { PopoverMenuItem, PopoverMode } from './state/useAgentChat.ts';
-import type { AgentTurn, LayoutMode, QueueItem, ToolRecord, Turn } from './types.ts';
+import type { AgentTurn, LayoutMode, QueueItem, Turn } from './types.ts';
 
 const LAYOUT_OPTIONS: { value: LayoutMode; label: string }[] = [
   { value: 'chat-first', label: 'Chat' },
@@ -25,35 +19,6 @@ const LAYOUT_OPTIONS: { value: LayoutMode; label: string }[] = [
 ];
 
 const MENU_ID = 'composer-menu';
-
-const secs =(a?: number, b?: number): number | undefined =>
-  a != null && b != null && b >= a ? b - a : undefined;
-
-const fmtSecs = (s: number): string => `${s < 10 ? s.toFixed(1) : Math.round(s)}s`;
-
-/** Foundry tool record -> design-system ToolCall row. */
-function toToolCall(t: ToolRecord): ToolCall {
-  const d = secs(t.startedAt, t.endedAt);
-  return {
-    id: t.id,
-    name: t.name,
-    // MCP rows show the server label; everything else shows what kind of tool it was.
-    target: t.server ?? t.kind,
-    status: t.status,
-    duration: d != null ? fmtSecs(d) : undefined,
-    input: formatValue(t.args) || undefined,
-    output: formatValue(t.output) || undefined,
-    error: t.error,
-  };
-}
-
-function turnMeta(turn: AgentTurn): string | undefined {
-  const parts: string[] = [];
-  const d = secs(turn.startedAt, turn.endedAt);
-  if (d != null) parts.push(fmtSecs(d));
-  if (turn.usage) parts.push(`${(turn.usage.input + turn.usage.output).toLocaleString()} tokens`);
-  return parts.length ? parts.join(' · ') : undefined;
-}
 
 export interface ThreadPaneProps {
   agent: AgentInfo | null;
@@ -180,9 +145,12 @@ export function ThreadPane({
   onToggleFeedback,
   onRetryTurn,
 }: ThreadPaneProps) {
-  const narrow = layout === 'artifact-first' && inspOpen;
-  const threadMax = layout === 'focus' || !inspOpen ? '780px' : '100%';
-  const threadPad = narrow ? '20px' : '28px';
+  const squeezed = layout === 'artifact-first' && inspOpen;
+  const threadMax = layout === 'focus' || !inspOpen ? 'var(--thread-max)' : '100%';
+  // The turn content column; its width decides whether the ledger gutter or the inline line is used.
+  const threadRef = React.useRef<HTMLDivElement | null>(null);
+  const narrowThread = useNarrow(threadRef, 640);
+  const threadPad = squeezed ? 'var(--space-5)' : 'var(--space-7)';
   const agentName = agent?.name ?? 'Agent';
 
   // Screen-reader status: announce the run starting and finishing, never individual tokens.
@@ -277,7 +245,8 @@ export function ThreadPane({
         className="flex-1 min-h-0 overflow-auto"
       >
         <div
-          style={{ maxWidth: threadMax, padding: `28px ${threadPad}` }}
+          ref={threadRef}
+          style={{ maxWidth: threadMax, padding: `var(--space-7) ${threadPad}` }}
           className="mx-auto flex flex-col gap-8"
         >
           {agentError && (
@@ -338,196 +307,24 @@ export function ThreadPane({
               );
             }
 
-            const thKey = `th:${turn.id}`;
-            const live = turn.status === 'streaming' || turn.status === 'awaiting_approval';
-            const finished = !live;
-            const fbState = feedback[turn.id];
-            const isCopied = copiedTurnId === turn.id;
-            const reasoningSecs = secs(turn.reasoning.startedAt, turn.reasoning.endedAt);
-            const meta = turnMeta(turn);
-
             return (
-              <article key={turn.id} className="flex flex-col gap-[10px]">
-                <MessageHeader role="agent" name={agentName} time={turn.time} />
-
-                <div className="flex flex-col gap-[14px]">
-                  {/* Reasoning summaries are optional upstream; render only if any arrived. */}
-                  {turn.reasoning.text && (
-                    <ThinkingBlock
-                      live={turn.reasoning.live}
-                      duration={reasoningSecs != null ? fmtSecs(reasoningSecs) : undefined}
-                      open={openKeys[thKey] ?? turn.reasoning.live}
-                      onToggle={(next) => onToggleOpenKey(thKey, next)}
-                    >
-                      {/* Summaries arrive as markdown (bold headings per step). Same safe renderer as
-                          the answer; descendant overrides keep it in the muted thinking tone. */}
-                      <div className="[&_p]:text-[13.5px] [&_p]:text-text-muted [&_li]:text-[13.5px] [&_li]:text-text-muted [&_strong]:text-fg-3">
-                        <Markdown>{turn.reasoning.text}</Markdown>
-                      </div>
-                    </ThinkingBlock>
-                  )}
-
-                  {turn.tools.length > 0 && (
-                    <ToolCallGroup
-                      calls={turn.tools.map(toToolCall)}
-                      onOpenTrace={(call) => call.id && onOpenTrace(turn.id, call.id)}
-                    />
-                  )}
-
-                  {turn.approvals.map((a) => (
-                    <ApprovalRequest
-                      key={a.id}
-                      name={a.name}
-                      server={a.server}
-                      args={a.args}
-                      state={a.state}
-                      onResolve={(ok) => onApprove(turn.id, a.id, ok)}
-                    />
-                  ))}
-
-                  {turn.consents.map((c, i) => (
-                    <ConsentRequest key={`${c.url}-${i}`} url={c.url} server={c.server} />
-                  ))}
-
-                  {turn.text && <Markdown>{turn.text}</Markdown>}
-
-                  {live && turn.status === 'streaming' && (
-                    <span
-                      aria-hidden="true"
-                      className="inline-block w-[7px] h-[15px] -mt-[6px] bg-accent animate-ds-blink"
-                    />
-                  )}
-
-                  {turn.citations.length > 0 && (
-                    <ul className="m-0 p-0 list-none flex flex-wrap gap-2 text-[12px]">
-                      {turn.citations.map((c, i) => {
-                        const label = c.title ?? c.url ?? c.fileId ?? 'Source';
-                        const host = hostOf(c.url);
-                        const safe = host !== null;
-                        return (
-                          <li key={`${c.url ?? c.fileId}-${i}`}>
-                            {isObsidianOpenUri(c.url) ? (
-                              <a
-                                href={c.url}
-                                title="Open in Obsidian"
-                                className="inline-flex items-center gap-1 rounded-sm bg-surface-active px-2 h-6 text-fg-3 hover:text-fg-1"
-                              >
-                                <Icon name="file-text" size={11} />
-                                {label}
-                                <span className="text-[11px] text-text-muted">Open in Obsidian</span>
-                              </a>
-                            ) : safe ? (
-                              <a
-                                href={c.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 rounded-sm bg-surface-active px-2 h-6 text-fg-3 hover:text-fg-1"
-                              >
-                                <Icon name="external-link" size={11} />
-                                {label}
-                                <span className="text-[11px] text-text-muted">↗ {host}</span>
-                              </a>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 rounded-sm bg-surface-active px-2 h-6 text-fg-3">
-                                <Icon name="file-text" size={11} />
-                                {label}
-                              </span>
-                            )}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-
-                  {turn.error && (
-                    // What happened + what to do: a plain sentence and Retry; the raw (often
-                    // technical) message is tucked behind "Details".
-                    <div role="alert" className="flex flex-col gap-1 text-[13px] text-fg-2">
-                      <div className="flex items-center gap-[10px] flex-wrap">
-                        <Icon name="triangle-alert" size={14} color="var(--loss)" />
-                        <span>This response didn’t finish.</span>
-                        {finished && turn.status === 'failed' && (
-                          <Button
-                            variant="link"
-                            size="sm"
-                            icon="rotate-ccw"
-                            onClick={() => onRetryTurn(turnIndex)}
-                          >
-                            Retry
-                          </Button>
-                        )}
-                      </div>
-                      <details className="text-text-muted">
-                        <summary className="cursor-pointer w-fit focus-inset">Details</summary>
-                        <p className="m-0 mt-1 break-words">{turn.error.message}</p>
-                      </details>
-                    </div>
-                  )}
-
-                  {turn.status === 'cancelled' && (
-                    <div className="flex items-center gap-[10px] text-[12.5px] text-text-muted">
-                      <Icon name="square" size={12} />
-                      <span>Stopped by you</span>
-                      <Button
-                        variant="link"
-                        size="sm"
-                        icon="rotate-ccw"
-                        onClick={() => onRetryTurn(turnIndex)}
-                      >
-                        Retry
-                      </Button>
-                    </div>
-                  )}
-
-                  {turn.status === 'incomplete' && (
-                    <div className="text-[12.5px] text-text-muted">
-                      The response was cut off before it finished.
-                    </div>
-                  )}
-
-                  {turn.status === 'completed' && (
-                    <div className="flex items-center gap-[2px] -ml-[6px]">
-                      <IconButton
-                        icon={isCopied ? 'check' : 'copy'}
-                        label="Copy"
-                        size={28}
-                        onClick={() => onCopyTurn(turn)}
-                      />
-                      <IconButton
-                        icon="thumbs-up"
-                        label="Good response"
-                        size={28}
-                        onClick={() => onToggleFeedback(turn.id, 'up')}
-                        style={fbState === 'up' ? { color: 'var(--accent-text)' } : undefined}
-                      />
-                      <IconButton
-                        icon="thumbs-down"
-                        label="Bad response"
-                        size={28}
-                        onClick={() => onToggleFeedback(turn.id, 'down')}
-                        style={fbState === 'down' ? { color: 'var(--accent-text)' } : undefined}
-                      />
-                      <IconButton
-                        icon="rotate-ccw"
-                        label="Regenerate"
-                        size={28}
-                        onClick={() => onRetryTurn(turnIndex)}
-                      />
-                      {turn.text && (
-                        <IconButton
-                          icon="panel-right"
-                          label="Open in inspector"
-                          size={28}
-                          onClick={() => onOpenArtifact(turn.id)}
-                        />
-                      )}
-                      {meta && (
-                        <span className="ml-2 text-[12px] text-text-faint tabular-nums">{meta}</span>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </article>
+              <AgentTurnView
+                key={turn.id}
+                turn={turn}
+                turnIndex={turnIndex}
+                agentName={agentName}
+                narrow={narrowThread}
+                openKeys={openKeys}
+                onToggleOpenKey={onToggleOpenKey}
+                onOpenTrace={onOpenTrace}
+                onApprove={onApprove}
+                isCopied={copiedTurnId === turn.id}
+                onCopyTurn={onCopyTurn}
+                feedback={feedback[turn.id]}
+                onToggleFeedback={onToggleFeedback}
+                onRetryTurn={onRetryTurn}
+                onOpenArtifact={onOpenArtifact}
+              />
             );
           })}
         </div>

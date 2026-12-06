@@ -202,7 +202,7 @@ describe('AgentChat streaming turns', () => {
         { type: 'tool_started', id: 'call_2', kind: 'openapi', name: 'getThing' },
       );
     });
-    expect(await screen.findByText('2 steps · running')).toBeInTheDocument();
+    expect(await screen.findAllByText('Running…')).toHaveLength(2);
     act(() => {
       run.emit(
         { type: 'tool_completed', id: 'call_1', status: 'done', output: 'found it' },
@@ -212,7 +212,7 @@ describe('AgentChat streaming turns', () => {
       run.finish();
     });
     expect(await screen.findByText('Failed')).toBeInTheDocument();
-    expect(screen.queryByText('2 steps · running')).not.toBeInTheDocument();
+    expect(screen.queryByText('Running…')).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /search_docs/ }));
     expect(screen.getByText('found it')).toBeInTheDocument();
@@ -285,7 +285,7 @@ describe('AgentChat streaming turns', () => {
       run.finish('failed');
     });
     expect(await screen.findByRole('alert')).toHaveTextContent('Upstream exploded');
-    expect(container.querySelector('.animate-ds-blink')).toBeNull();
+    expect(container.querySelector('[data-ledger-cursor]')).toBeNull();
     expect(screen.queryByText('Working')).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Retry' }));
@@ -574,5 +574,43 @@ describe('AgentChat UX correctness', () => {
     chat.focus();
     await user.keyboard('{ArrowRight}');
     expect(screen.getByRole('radio', { name: 'Artifact' })).toBeChecked();
+  });
+});
+
+describe('AgentChat run ledger', () => {
+  it('shows the live cursor only while streaming, then total and tokens in the gutter', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime();
+    const { container } = render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    const run = await startRun(fake, user, 'Ledger please');
+
+    act(() => run.emit({ type: 'text_delta', itemId: 'm', delta: 'Working on it.' }));
+    expect(container.querySelectorAll('[data-ledger-cursor]')).toHaveLength(1);
+
+    act(() => {
+      run.emit({ type: 'usage', input: 1000, output: 240 });
+      run.finish();
+    });
+    expect(await screen.findByText('1,240 tokens')).toBeInTheDocument();
+    expect(container.querySelector('[data-ledger-cursor]')).toBeNull();
+  });
+
+  it('collapses the gutter to one inline line when the thread is narrow', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime();
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    const run = await startRun(fake, user, 'Narrow please');
+    act(() => {
+      run.emit({ type: 'text_delta', itemId: 'm', delta: 'Done.' });
+      run.emit({ type: 'usage', input: 100, output: 20 });
+      run.finish();
+    });
+    await pane().findByRole('button', { name: 'Copy' });
+
+    act(() => triggerResizeObserverWidth(500));
+    // Exactly one place carries the figures: the inline line, not a gutter cell.
+    expect(await screen.findAllByText('120 tokens')).toHaveLength(1);
   });
 });
