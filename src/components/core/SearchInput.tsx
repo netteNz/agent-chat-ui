@@ -21,7 +21,7 @@ export function SearchInput({
       style={style}
       className={[
         'flex items-center gap-2 h-[34px] px-[10px] rounded-md bg-surface-app border border-rule text-text-faint',
-        'focus-within:border-border-focus transition-colors duration-150',
+        'focus-within:border-accent transition-colors duration-150',
         className,
       ].filter(Boolean).join(' ')}
     >

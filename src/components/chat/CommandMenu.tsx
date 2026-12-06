@@ -1,5 +1,6 @@
 import type React from 'react';
 import { Icon } from '../core/Icon.tsx';
+import { optionId } from './menuIds.ts';
 
 export interface CommandItem {
   name: string;
@@ -16,7 +17,10 @@ export interface CommandMenuProps {
   activeIndex?: number;
   onPick?: (item: CommandItem) => void;
   style?: React.CSSProperties;
+  /** Listbox id; option ids are `${id}-opt-${index}` (see optionId) for aria-activedescendant. */
+  id?: string;
 }
+
 
 export function CommandMenu({
   title,
@@ -24,10 +28,13 @@ export function CommandMenu({
   activeIndex = 0,
   onPick,
   style,
+  id,
 }: CommandMenuProps) {
   return (
     <div
+      id={id}
       role="listbox"
+      aria-label={title}
       style={{ transformOrigin: 'bottom left', ...style }}
       className="animate-ds-pop bg-surface-message border border-border rounded-xl py-1 shadow-popover max-h-[300px] overflow-auto"
     >
@@ -41,14 +48,15 @@ export function CommandMenu({
         return (
           <button
             key={it.name}
+            id={id ? optionId(id, i) : undefined}
             type="button"
             role="option"
+            tabIndex={-1}
             aria-selected={active}
-            onMouseDown={(e) => {
-              // Prevent textarea blur before the pick registers.
-              e.preventDefault();
-              onPick?.(it);
-            }}
+            // mousedown would blur the textarea (closing the menu) before click lands; cancel it
+            // so focus stays put, then pick on click so it behaves like a normal button.
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onPick?.(it)}
             className={[
               'w-full flex items-center gap-[10px] px-3 py-2 border-0 text-inherit font-sans text-left cursor-pointer transition-colors duration-150',
               active ? 'bg-surface-active' : 'bg-transparent hover:bg-surface-active',

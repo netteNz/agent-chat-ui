@@ -27,7 +27,7 @@ export function ConversationItem({
       onClick={onClick}
       title={title}
       className={[
-        'flex items-center w-full min-h-[32px] rounded-md border-0 cursor-pointer text-left font-sans text-[13px] transition-colors duration-150',
+        'focus-inset flex items-center w-full min-h-[32px] rounded-md border-0 cursor-pointer text-left font-sans text-[13px] transition-colors duration-150',
         icon ? 'gap-[10px] px-2 h-[32px]' : 'gap-2 px-2 py-[6px]',
         active
           ? 'bg-surface-active text-fg-1 font-semibold'

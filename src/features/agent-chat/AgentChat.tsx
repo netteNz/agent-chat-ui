@@ -1,3 +1,4 @@
+import React from 'react';
 import { HistoryPane } from './HistoryPane.tsx';
 import { InspectorPane } from './InspectorPane.tsx';
 import { NavRail } from './NavRail.tsx';
@@ -15,19 +16,34 @@ export interface AgentChatProps {
 
 export function AgentChat({
   layout: controlledLayout,
-  frameHeight = '100vh',
+  // dvh tracks the visible viewport on mobile browsers; plain vh includes the collapsing URL bar.
+  frameHeight = '100dvh',
   runtime,
 }: AgentChatProps) {
   const chat = useAgentChat({ layout: controlledLayout, runtime });
   const agentName = chat.agent?.name ?? 'Agent';
 
-  const histWidth = chat.effectiveHistOpen ? '264px' : '0px';
-  const gridTemplateColumns =
-    chat.inspFullscreen && chat.effectiveInspOpen
-      ? '56px 0px 0px minmax(0,1fr)'
+  // Compact (<900px): the inspector floats over the thread as a sheet instead of taking a column.
+  const sheet = chat.compact && chat.effectiveInspOpen;
+  const { setInspOpen } = chat;
+  const closeInspector = () => setInspOpen(false);
+  React.useEffect(() => {
+    if (!sheet) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setInspOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [sheet, setInspOpen]);
+
+  const histWidth = chat.effectiveHistOpen ? 'var(--history-w)' : '0px';
+  const gridTemplateColumns = sheet
+    ? `var(--rail-w) ${histWidth} minmax(0,1fr) 0px`
+    : chat.inspFullscreen && chat.effectiveInspOpen
+      ? 'var(--rail-w) 0px 0px minmax(0,1fr)'
       : chat.layout === 'artifact-first'
-        ? `56px ${histWidth} ${chat.effectiveInspOpen ? '440px' : 'minmax(0,1fr)'} ${chat.effectiveInspOpen ? 'minmax(0,1fr)' : '0px'}`
-        : `56px ${histWidth} minmax(0,1fr) ${chat.effectiveInspOpen ? (chat.layout === 'focus' ? '560px' : '480px') : '0px'}`;
+        ? `var(--rail-w) ${histWidth} ${chat.effectiveInspOpen ? 'var(--thread-w-narrow)' : 'minmax(0,1fr)'} ${chat.effectiveInspOpen ? 'minmax(0,1fr)' : '0px'}`
+        : `var(--rail-w) ${histWidth} minmax(0,1fr) ${chat.effectiveInspOpen ? (chat.layout === 'focus' ? 'var(--inspector-w-focus)' : 'var(--inspector-w)') : '0px'}`;
 
   return (
     <div
@@ -71,10 +87,11 @@ export function AgentChat({
           onSelectConv={chat.selectConversation}
           onNewChat={chat.startNewChat}
           onCollapse={() => chat.setHistOpen(false)}
+          onRetry={() => void chat.refreshConversations()}
         />
       )}
 
-      {!(chat.inspFullscreen && chat.effectiveInspOpen) && (
+      {!(chat.inspFullscreen && chat.effectiveInspOpen && !sheet) && (
         <ThreadPane
           agent={chat.agent}
           agentError={chat.agentError}
@@ -91,6 +108,10 @@ export function AgentChat({
           threadLoading={chat.threadLoading}
           threadError={chat.threadError}
           scrollRef={chat.scrollRef}
+          onScroll={chat.handleThreadScroll}
+          atBottom={chat.atBottom}
+          onJumpToLatest={chat.jumpToLatest}
+          compact={chat.compact}
           taRef={chat.taRef}
           draft={chat.draft}
           onDraftChange={chat.handleDraftChange}
@@ -123,8 +144,18 @@ export function AgentChat({
         />
       )}
 
+      {sheet && (
+        // Scrim: click to dismiss. Not focusable; Esc (above) is the keyboard path.
+        <div
+          aria-hidden="true"
+          onClick={closeInspector}
+          className="absolute inset-0 z-20 bg-black/50"
+        />
+      )}
+
       {chat.effectiveInspOpen && (
         <InspectorPane
+          overlay={sheet}
           tab={chat.tab}
           onTabChange={chat.setTab}
           agentName={agentName}

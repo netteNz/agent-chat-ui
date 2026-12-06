@@ -1,7 +1,8 @@
-import type React from 'react';
+import React from 'react';
 import { ApprovalRequest, ConsentRequest } from '../../components/chat/ApprovalRequest.tsx';
 import { formatValue } from '../../components/chat/formatValue.ts';
 import { CommandMenu } from '../../components/chat/CommandMenu.tsx';
+import { optionId } from '../../components/chat/menuIds.ts';
 import { Composer } from '../../components/chat/Composer.tsx';
 import { hostOf, isObsidianOpenUri } from '../../components/chat/links.ts';
 import { Markdown } from '../../components/chat/Markdown.tsx';
@@ -23,7 +24,9 @@ const LAYOUT_OPTIONS: { value: LayoutMode; label: string }[] = [
   { value: 'focus', label: 'Focus' },
 ];
 
-const secs = (a?: number, b?: number): number | undefined =>
+const MENU_ID = 'composer-menu';
+
+const secs =(a?: number, b?: number): number | undefined =>
   a != null && b != null && b >= a ? b - a : undefined;
 
 const fmtSecs = (s: number): string => `${s < 10 ? s.toFixed(1) : Math.round(s)}s`;
@@ -68,6 +71,12 @@ export interface ThreadPaneProps {
   threadLoading: boolean;
   threadError: string | null;
   scrollRef: React.RefObject<HTMLDivElement | null>;
+  onScroll: () => void;
+  /** Reader is parked at the bottom of the thread (drives the "Jump to latest" button). */
+  atBottom: boolean;
+  onJumpToLatest: () => void;
+  /** Narrow viewport (<900px): the layout switcher is hidden. */
+  compact: boolean;
   taRef: React.RefObject<HTMLTextAreaElement | null>;
   draft: string;
   onDraftChange: (val: string) => void;
@@ -103,13 +112,17 @@ function Notice({ children, tone = 'error' }: { children: React.ReactNode; tone?
   return (
     <div
       role={tone === 'error' ? 'alert' : 'status'}
-      className="flex items-start gap-2 rounded-lg border border-border bg-surface-raised px-3 py-[10px] text-[13px] text-fg-2"
+      className={[
+        'flex items-start gap-2 rounded-lg border bg-surface-raised px-3 py-[10px] text-[13px] text-fg-2',
+        tone === 'error' ? 'border-loss' : 'border-border',
+      ].join(' ')}
     >
       <Icon
         name={tone === 'error' ? 'triangle-alert' : 'loader-circle'}
         size={14}
         spin={tone === 'info'}
-        color="var(--accent)"
+        // Errors are --loss; the accent is reserved for primary action and live state.
+        color={tone === 'error' ? 'var(--loss)' : 'var(--accent)'}
         style={{ marginTop: 2 }}
       />
       <span className="min-w-0 break-words">{children}</span>
@@ -133,6 +146,10 @@ export function ThreadPane({
   threadLoading,
   threadError,
   scrollRef,
+  onScroll,
+  atBottom,
+  onJumpToLatest,
+  compact,
   taRef,
   draft,
   onDraftChange,
@@ -168,14 +185,39 @@ export function ThreadPane({
   const threadPad = narrow ? '20px' : '28px';
   const agentName = agent?.name ?? 'Agent';
 
+  // Screen-reader status: announce the run starting and finishing, never individual tokens.
+  const [announcement, setAnnouncement] = React.useState('');
+  const wasRunning = React.useRef(false);
+  React.useEffect(() => {
+    if (running === wasRunning.current) return;
+    wasRunning.current = running;
+    setAnnouncement(running ? 'Response started' : 'Response finished');
+  }, [running]);
+
+  // Radiogroup keyboard model: arrows move selection (and focus) between options.
+  const onLayoutKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const dir = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+    if (!dir) return;
+    e.preventDefault();
+    const i = LAYOUT_OPTIONS.findIndex((o) => o.value === layout);
+    const next = LAYOUT_OPTIONS[(i + dir + LAYOUT_OPTIONS.length) % LAYOUT_OPTIONS.length]!;
+    onLayoutChange(next.value);
+    e.currentTarget.querySelector<HTMLButtonElement>(`[data-layout-option="${next.value}"]`)?.focus();
+  };
+
   return (
     <main className="col-start-3 row-start-1 flex flex-col min-w-0 min-h-0 bg-surface-app">
+      <div aria-live="polite" role="status" className="sr-only">
+        {announcement}
+      </div>
       <PaneHeader
         actions={
           <>
+            {!compact && (
             <div
-              role="tablist"
+              role="radiogroup"
               aria-label="Workspace layout"
+              onKeyDown={onLayoutKeyDown}
               className="flex gap-[1px] bg-border border border-border rounded-md overflow-hidden"
             >
               {LAYOUT_OPTIONS.map((opt) => {
@@ -184,11 +226,14 @@ export function ThreadPane({
                   <button
                     key={opt.value}
                     type="button"
-                    role="tab"
-                    aria-selected={active}
+                    role="radio"
+                    aria-checked={active}
+                    data-layout-option={opt.value}
+                    // Roving tabindex: one tab stop for the group, arrows move within it.
+                    tabIndex={active ? 0 : -1}
                     onClick={() => onLayoutChange(opt.value)}
                     className={[
-                      'h-[26px] px-[7px] border-0 font-sans text-[11.5px] font-semibold cursor-pointer transition-colors duration-150',
+                      'focus-inset h-[26px] px-[7px] border-0 font-sans text-[11.5px] font-semibold cursor-pointer transition-colors duration-150',
                       active
                         ? 'bg-accent text-text-on-accent'
                         : 'bg-surface-pane text-fg-3 hover:bg-surface-hover hover:text-fg-1',
@@ -199,6 +244,7 @@ export function ThreadPane({
                 );
               })}
             </div>
+            )}
 
             <IconButton
               icon="panel-right"
@@ -221,7 +267,15 @@ export function ThreadPane({
         )}
       </PaneHeader>
 
-      <div ref={scrollRef} className="flex-1 min-h-0 overflow-auto">
+      {/* overflow-anchor: none stops the browser's own scroll anchoring from fighting the
+          sticky-scroll logic in useAgentChat while content streams in. */}
+      <div
+        ref={scrollRef}
+        data-testid="thread-scroll"
+        onScroll={onScroll}
+        style={{ overflowAnchor: 'none' }}
+        className="flex-1 min-h-0 overflow-auto"
+      >
         <div
           style={{ maxWidth: threadMax, padding: `28px ${threadPad}` }}
           className="mx-auto flex flex-col gap-8"
@@ -386,22 +440,27 @@ export function ThreadPane({
                   )}
 
                   {turn.error && (
-                    <div
-                      role="alert"
-                      className="flex items-center gap-[10px] flex-wrap text-[12.5px] text-fg-2"
-                    >
-                      <Icon name="triangle-alert" size={14} color="var(--accent)" />
-                      <span className="min-w-0 break-words">{turn.error.message}</span>
-                      {finished && turn.status === 'failed' && (
-                        <Button
-                          variant="link"
-                          size="sm"
-                          icon="rotate-ccw"
-                          onClick={() => onRetryTurn(turnIndex)}
-                        >
-                          Retry
-                        </Button>
-                      )}
+                    // What happened + what to do: a plain sentence and Retry; the raw (often
+                    // technical) message is tucked behind "Details".
+                    <div role="alert" className="flex flex-col gap-1 text-[13px] text-fg-2">
+                      <div className="flex items-center gap-[10px] flex-wrap">
+                        <Icon name="triangle-alert" size={14} color="var(--loss)" />
+                        <span>This response didn’t finish.</span>
+                        {finished && turn.status === 'failed' && (
+                          <Button
+                            variant="link"
+                            size="sm"
+                            icon="rotate-ccw"
+                            onClick={() => onRetryTurn(turnIndex)}
+                          >
+                            Retry
+                          </Button>
+                        )}
+                      </div>
+                      <details className="text-text-muted">
+                        <summary className="cursor-pointer w-fit focus-inset">Details</summary>
+                        <p className="m-0 mt-1 break-words">{turn.error.message}</p>
+                      </details>
                     </div>
                   )}
 
@@ -474,7 +533,20 @@ export function ThreadPane({
         </div>
       </div>
 
-      <div style={{ paddingLeft: threadPad, paddingRight: threadPad }} className="flex-none pb-3">
+      <div
+        style={{ paddingLeft: threadPad, paddingRight: threadPad }}
+        className="relative flex-none pb-3"
+      >
+        {!atBottom && running && (
+          <button
+            type="button"
+            onClick={onJumpToLatest}
+            className="absolute left-1/2 -translate-x-1/2 bottom-full mb-2 z-[4] inline-flex items-center gap-[6px] h-8 px-3 rounded-full border border-border-hover bg-surface-raised text-fg-1 font-sans text-[13px] font-semibold cursor-pointer shadow-popover hover:bg-surface-active transition-colors duration-150"
+          >
+            <Icon name="arrow-down" size={14} />
+            Jump to latest
+          </button>
+        )}
         <div style={{ maxWidth: threadMax }} className="mx-auto flex flex-col gap-2">
           {(uploading > 0 || uploadError) && (
             <Notice tone={uploadError ? 'error' : 'info'}>
@@ -488,6 +560,8 @@ export function ThreadPane({
             onKeyDown={onComposerKeyDown}
             onBlur={onClosePop}
             textareaRef={taRef}
+            menuId={MENU_ID}
+            activeOptionId={optionId(MENU_ID, activeMenuIndex)}
             running={running}
             onStop={onStop}
             context={chips}
@@ -501,6 +575,7 @@ export function ThreadPane({
             menu={
               popMode && menuItems.length > 0 ? (
                 <CommandMenu
+                  id={MENU_ID}
                   title="Add context"
                   items={menuItems}
                   activeIndex={activeMenuIndex}

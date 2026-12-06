@@ -90,7 +90,7 @@ function Row({
         onClick={handleToggle}
         aria-expanded={open}
         className={[
-          'w-full flex items-center gap-[10px] px-[10px] py-2 border-0 text-inherit font-sans cursor-pointer text-left min-w-0 transition-colors duration-150',
+          'focus-inset w-full flex items-center gap-[10px] px-[10px] py-2 border-0 text-inherit font-sans cursor-pointer text-left min-w-0 transition-colors duration-150',
           open ? 'bg-surface-raised' : 'bg-transparent hover:bg-surface-hover',
         ].join(' ')}
       >

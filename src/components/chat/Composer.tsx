@@ -35,6 +35,10 @@ export interface ComposerProps {
   onKeyDown?: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
   onBlur?: () => void;
   textareaRef?: React.RefObject<HTMLTextAreaElement | null>;
+  /** id of the CommandMenu listbox; wires the textarea up as its combobox (aria-controls). */
+  menuId?: string;
+  /** id of the highlighted option (aria-activedescendant). */
+  activeOptionId?: string;
 }
 
 export function Composer({
@@ -58,6 +62,8 @@ export function Composer({
   onKeyDown,
   onBlur,
   textareaRef,
+  menuId,
+  activeOptionId,
 }: ComposerProps) {
   const internalRef = React.useRef<HTMLTextAreaElement | null>(null);
   const taRef = textareaRef ?? internalRef;
@@ -78,6 +84,10 @@ export function Composer({
   }, [value, grow, taRef]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // IME guard: Enter confirms a composition candidate (Japanese, Chinese, Korean...). Browsers
+    // report it with isComposing, and Safari fires the keydown just after compositionend with
+    // keyCode 229, so check both. Never send (or pick a menu item) mid-composition.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     onKeyDown?.(e);
     if (e.defaultPrevented) return;
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -133,7 +143,7 @@ export function Composer({
         </div>
       )}
 
-      <div className="bg-surface-raised border border-border focus-within:border-border-focus rounded-2xl flex flex-col transition-colors duration-150">
+      <div className="bg-surface-raised border border-border focus-within:border-accent rounded-2xl flex flex-col transition-colors duration-150">
         {context.length > 0 && (
           <div className="flex flex-wrap gap-[6px] px-3 pt-[10px]">
             {context.map((c) => (
@@ -150,6 +160,12 @@ export function Composer({
         <textarea
           ref={taRef}
           rows={1}
+          aria-label="Message"
+          role={menuId ? 'combobox' : undefined}
+          aria-expanded={menuId ? Boolean(menu) : undefined}
+          aria-haspopup={menuId ? 'listbox' : undefined}
+          aria-controls={menu ? menuId : undefined}
+          aria-activedescendant={menu ? activeOptionId : undefined}
           value={value}
           onBlur={onBlur}
           onChange={(e) => {
@@ -182,7 +198,7 @@ export function Composer({
           )}
           <div className="flex-1 min-w-0" />
           <span className="text-[11.5px] text-text-faint mr-2 whitespace-nowrap truncate min-w-0">
-            {running ? (canSend ? '↵ to queue' : '') : '↵ Send · ⇧↵ New line'}
+            {running ? (canSend ? 'Enter to queue' : '') : 'Enter to send, Shift+Enter for a new line'}
           </span>
           {running && (
             <Button

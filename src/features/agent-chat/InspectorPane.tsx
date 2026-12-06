@@ -13,6 +13,8 @@ import { TraceSpan } from '../../components/panes/TraceSpan.tsx';
 import type { AgentTurn, AttachedFile, InspectorTab } from './types.ts';
 
 export interface InspectorPaneProps {
+  /** Render as a right-edge sheet over the thread (narrow viewports) instead of a grid column. */
+  overlay?: boolean;
   tab: InspectorTab;
   onTabChange: (tab: InspectorTab) => void;
   agentName: string;
@@ -110,6 +112,7 @@ const Empty = ({ children }: { children: string }) => (
 );
 
 export function InspectorPane({
+  overlay = false,
   tab,
   onTabChange,
   agentName,
@@ -146,7 +149,12 @@ export function InspectorPane({
   return (
     <aside
       aria-label="Inspector"
-      className="col-start-4 row-start-1 flex flex-col min-w-0 min-h-0 bg-surface-pane border-l-2 border-rule-strong overflow-hidden"
+      className={[
+        'flex flex-col min-w-0 min-h-0 bg-surface-pane border-l-2 border-rule-strong overflow-hidden',
+        overlay
+          ? 'absolute inset-y-0 right-0 z-30 w-[min(var(--inspector-w),100%)] shadow-popover'
+          : 'col-start-4 row-start-1',
+      ].join(' ')}
     >
       <PaneHeader
         style={{ paddingLeft: 12, paddingRight: 10 }}

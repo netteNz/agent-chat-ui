@@ -28,7 +28,10 @@ a:hover { color: var(--accent-text-hover); }
 ::selection { background: var(--accent-selection); }
 textarea::placeholder, input::placeholder { color: var(--text-faint); }
 :focus { outline: none; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Rows and tabs live inside overflow-hidden containers, where an outset ring is clipped.
+   .focus-inset paints the same ring inside the element's own box instead. */
+.focus-inset:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--rule-strong); border: 3px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-track { background: transparent; }

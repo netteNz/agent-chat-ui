@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { AgentChat } from '../features/agent-chat/AgentChat.tsx';
@@ -43,14 +43,14 @@ describe('AgentChat shell (layout)', () => {
     expect(screen.getByLabelText('Conversations')).toBeInTheDocument();
     expect(screen.getByLabelText('Inspector')).toBeInTheDocument();
 
-    const layoutTabs = screen.getByRole('tablist', { name: 'Workspace layout' });
-    await user.click(within(layoutTabs).getByRole('tab', { name: 'Artifact' }));
+    const layoutTabs = screen.getByRole('radiogroup', { name: 'Workspace layout' });
+    await user.click(within(layoutTabs).getByRole('radio', { name: 'Artifact' }));
     expect(root).toHaveAttribute('data-layout', 'artifact-first');
     expect(window.location.search).toContain('layout=artifact-first');
     expect(screen.queryByLabelText('Conversations')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Inspector')).toBeInTheDocument();
 
-    await user.click(within(layoutTabs).getByRole('tab', { name: 'Focus' }));
+    await user.click(within(layoutTabs).getByRole('radio', { name: 'Focus' }));
     expect(root).toHaveAttribute('data-layout', 'focus');
     expect(window.location.search).toContain('layout=focus');
     expect(screen.getByLabelText('Conversations')).toBeInTheDocument();
@@ -509,5 +509,70 @@ describe('AgentChat inspector and files', () => {
 
     await user.keyboard('{Meta>}n{/Meta}');
     expect(screen.getByRole('heading', { name: 'Test Agent' })).toBeInTheDocument();
+  });
+});
+
+describe('AgentChat UX correctness', () => {
+  it('only auto-scrolls while pinned to the bottom, and offers Jump to latest when it is not', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime();
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    const run = await startRun(fake, user, 'Stream a lot');
+
+    // jsdom has no layout: fake a 400px viewport over 1000px of content.
+    const scroller = screen.getByTestId('thread-scroll');
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 1000 });
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 400 });
+
+    act(() => run.emit({ type: 'text_delta', itemId: 'm', delta: 'first ' }));
+    expect(scroller.scrollTop).toBe(1000); // pinned: followed the stream
+
+    // Reader scrolls up past the 48px threshold.
+    scroller.scrollTop = 100;
+    fireEvent.scroll(scroller);
+    act(() => run.emit({ type: 'text_delta', itemId: 'm', delta: 'more ' }));
+    expect(scroller.scrollTop).toBe(100); // not dragged back down
+    const jump = screen.getByRole('button', { name: /Jump to latest/ });
+
+    await user.click(jump);
+    expect(scroller.scrollTop).toBe(1000);
+    expect(screen.queryByRole('button', { name: /Jump to latest/ })).not.toBeInTheDocument();
+  });
+
+  it('does not send on Enter while an IME composition is active', async () => {
+    const fake = createFakeRuntime();
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    const ta = screen.getByRole('combobox', { name: 'Message' });
+    fireEvent.change(ta, { target: { value: 'こんにちは' } });
+
+    fireEvent.keyDown(ta, { key: 'Enter', isComposing: true });
+    expect(fake.runtime.startTurn).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(ta, { key: 'Enter' });
+    await waitFor(() => expect(fake.runtime.startTurn).toHaveBeenCalled());
+  });
+
+  it('Ctrl+N starts a new chat like Cmd+N', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime({ conversations: [{ id: 'c1', title: 'Old chat' }] });
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    await user.click(await screen.findByRole('button', { name: /Old chat/ }));
+    await user.keyboard('{Control>}n{/Control}');
+    expect(screen.getByRole('heading', { name: 'Test Agent' })).toBeInTheDocument();
+  });
+
+  it('layout switcher is a radiogroup that moves with the arrow keys', async () => {
+    const user = userEvent.setup();
+    const { runtime } = createFakeRuntime();
+    render(<AgentChat runtime={runtime} />);
+    await ready();
+    const chat = screen.getByRole('radio', { name: 'Chat' });
+    expect(chat).toBeChecked();
+    chat.focus();
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByRole('radio', { name: 'Artifact' })).toBeChecked();
   });
 });
