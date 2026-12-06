@@ -25,8 +25,8 @@ useAgentChat
 - **Transport (`runtime/transport.ts`).** `EventSource` first. Because browsers never expose SSE comments, the server also sends a named `heartbeat` event; more than 15 s without any event/heartbeat counts as a stalled window. Two consecutive failed/stalled windows (an error with no intervening `open`, e.g. a 503) switch to polling (1 s, backing off to 4 s). Events are de-duplicated by `seq`. A normal server-side window close is *not* a failure.
 - **Contract.** `api/app/events.py` (Pydantic) is the source of truth; `src/features/agent-chat/runtime/events.ts` mirrors it. `api/tests/fixtures/ui_events.json` is validated by both sides.
 - **Markdown.** Agent replies render through `react-markdown` + `remark-gfm` with no raw-HTML support (no `rehype-raw`); links open with `rel="noopener noreferrer"`.
-- **Security posture.** The API binds to `127.0.0.1`, has no auth of its own and acts as *your* Azure identity. CORS is an allow-list (`CORS_ORIGINS`, default `http://localhost:5173`). Before any hosted deployment put authentication in front (e.g. Static Web Apps / Entra) and restrict CORS to that origin. Uploaded files and conversations are project-wide resources in Foundry (fine for one user).
-- **Hosting shape.** `staticwebapp.config.json` provides SPA fallback. SWA's `/api` proxy cuts requests at 45 s, so set `VITE_API_BASE_URL` to the backend host to stream directly (CORS allow-list must then include the SWA origin).
+- **Security posture.** The API binds to `127.0.0.1`, has no auth of its own and acts as *your* Azure identity. CORS is an allow-list (`CORS_ORIGINS`, default `http://localhost:5173`). Local hardening: a `Host` allow-list (`127.0.0.1`, `localhost`, plus `ALLOWED_HOSTS`) blocks DNS rebinding; every non-GET `/api` request must carry `X-Agent-Client: web` and, if it has an `Origin`, one listed in `CORS_ORIGINS` (CSRF); the credential is explicit (`AZURE_CREDENTIAL=cli|managed_identity`, never the `DefaultAzureCredential` chain); run errors reach the UI as a generic message plus an error id (details only in the server log). Before any hosted deployment put authentication in front (e.g. Static Web Apps / Entra) and restrict CORS to that origin. Uploaded files and conversations are project-wide resources in Foundry (fine for one user).
+- **Hosting shape.** `staticwebapp.config.json` provides SPA fallback. SWA's `/api` proxy cuts requests at 45 s, so set `VITE_API_BASE_URL` to the backend host to stream directly (CORS allow-list must then include the SWA origin). The production CSP in `staticwebapp.config.json` has `connect-src 'self'`: when the API is cross-origin, add that origin (the `VITE_API_BASE_URL` origin) to `connect-src`.
 
 ## Setup
 
@@ -35,7 +35,7 @@ Prerequisites: Node 20+, Python 3.13, [uv](https://docs.astral.sh/uv/), Azure CL
 ```bash
 npm install
 cd api && uv sync && cp .env.example .env   # then edit .env (git-ignored)
-az login                                     # DefaultAzureCredential picks this up locally
+az login                                     # AzureCliCredential (AZURE_CREDENTIAL=cli, the default) uses this
 ```
 
 `api/.env` needs `FOUNDRY_PROJECT_ENDPOINT` (your project endpoint) and `FOUNDRY_AGENT_NAME`; `FOUNDRY_AGENT_VERSION` is optional. Your identity needs the **Foundry Agent Consumer** role (least privilege) on the Foundry project. No keys or connection strings are used.
@@ -56,6 +56,13 @@ npm run lint:api     # ruff check + ruff format --check + pyright
 Dev flag `DISABLE_SSE=1` (in `api/.env`) makes the SSE route return 503 so you can watch the client fall back to polling.
 
 Launch into a layout with `?layout=chat-first|artifact-first|focus`.
+
+## Verify (supply chain, report-only)
+
+```bash
+npm audit --omit=dev
+cd api && uvx pip-audit
+```
 
 ## Layout
 

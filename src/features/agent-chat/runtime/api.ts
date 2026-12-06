@@ -35,7 +35,12 @@ export interface UploadedFile {
 export type RawItem = Record<string, unknown>;
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, init);
+  // CSRF guard: the backend rejects non-GET requests without this custom header, which also
+  // forces a CORS preflight (multipart uploads would otherwise be a "simple" request).
+  const method = (init?.method ?? 'GET').toUpperCase();
+  const headers = new Headers(init?.headers);
+  if (method !== 'GET' && method !== 'HEAD') headers.set('X-Agent-Client', 'web');
+  const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
   if (!res.ok) {
     // Backend errors are always {message}; fall back to status text for proxies.
     let message = res.statusText || `HTTP ${res.status}`;

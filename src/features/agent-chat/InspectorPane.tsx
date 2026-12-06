@@ -1,4 +1,5 @@
 import { Markdown } from '../../components/chat/Markdown.tsx';
+import { hostOf, isHttpUrl } from '../../components/chat/links.ts';
 import { formatValue } from '../../components/chat/formatValue.ts';
 import { Button } from '../../components/core/Button.tsx';
 import { Icon } from '../../components/core/Icon.tsx';
@@ -213,7 +214,8 @@ export function InspectorPane({
                       </div>
                       {artifactTurn.citations.map((c, i) => (
                         <div key={`${c.url ?? c.fileId}-${i}`}>
-                          {c.url && /^https?:\/\//i.test(c.url) ? (
+                          {isHttpUrl(c.url) ? (
+                            <>
                             <a
                               href={c.url}
                               target="_blank"
@@ -222,6 +224,8 @@ export function InspectorPane({
                             >
                               {c.title ?? c.url}
                             </a>
+                            <span className="ml-1 text-[11px]">↗ {hostOf(c.url)}</span>
+                            </>
                           ) : (
                             <span>{c.title ?? c.fileId}</span>
                           )}

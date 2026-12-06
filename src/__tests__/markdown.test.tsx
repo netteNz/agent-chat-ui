@@ -18,4 +18,9 @@ describe('Markdown (untrusted model output)', () => {
     const a = container.querySelector('a');
     expect(a?.getAttribute('href') ?? '').not.toMatch(/^javascript:/i);
   });
+
+  it('shows the host next to external links so hidden targets are visible', () => {
+    render(<Markdown>{'[docs](https://evil.example/x?d=secret)'}</Markdown>);
+    expect(screen.getByText('↗ evil.example')).toBeTruthy();
+  });
 });

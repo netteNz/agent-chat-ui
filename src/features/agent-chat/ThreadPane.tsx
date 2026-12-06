@@ -3,6 +3,7 @@ import { ApprovalRequest, ConsentRequest } from '../../components/chat/ApprovalR
 import { formatValue } from '../../components/chat/formatValue.ts';
 import { CommandMenu } from '../../components/chat/CommandMenu.tsx';
 import { Composer } from '../../components/chat/Composer.tsx';
+import { hostOf } from '../../components/chat/links.ts';
 import { Markdown } from '../../components/chat/Markdown.tsx';
 import { MessageHeader } from '../../components/chat/MessageHeader.tsx';
 import { ThinkingBlock } from '../../components/chat/ThinkingBlock.tsx';
@@ -347,7 +348,8 @@ export function ThreadPane({
                     <ul className="m-0 p-0 list-none flex flex-wrap gap-2 text-[12px]">
                       {turn.citations.map((c, i) => {
                         const label = c.title ?? c.url ?? c.fileId ?? 'Source';
-                        const safe = c.url && /^https?:\/\//i.test(c.url);
+                        const host = hostOf(c.url);
+                        const safe = host !== null;
                         return (
                           <li key={`${c.url ?? c.fileId}-${i}`}>
                             {safe ? (
@@ -359,6 +361,7 @@ export function ThreadPane({
                               >
                                 <Icon name="external-link" size={11} />
                                 {label}
+                                <span className="text-[11px] text-text-muted">↗ {host}</span>
                               </a>
                             ) : (
                               <span className="inline-flex items-center gap-1 rounded-sm bg-surface-active px-2 h-6 text-fg-3">

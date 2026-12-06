@@ -1,11 +1,25 @@
 {
   "navigationFallback": {
     "rewrite": "/index.html",
-    "exclude": ["/api/*", "/assets/*", "*.{css,js,svg,png,ico,woff,woff2}"]
+    "exclude": [
+      "/api/*",
+      "/assets/*",
+      "*.{css,js,svg,png,ico,woff,woff2}"
+    ]
   },
-  "routes": [{ "route": "/api/*", "methods": ["GET", "POST", "PATCH"] }],
+  "routes": [
+    {
+      "route": "/api/*",
+      "methods": [
+        "GET",
+        "POST",
+        "PATCH"
+      ]
+    }
+  ],
   "globalHeaders": {
     "X-Content-Type-Options": "nosniff",
-    "Referrer-Policy": "no-referrer"
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
   }
 }
