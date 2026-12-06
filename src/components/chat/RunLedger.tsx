@@ -1,7 +1,7 @@
 import React from 'react';
 
 /*
- * Run ledger gutter: each agent turn is a stack of grid rows, [72px gutter | content]. The gutter
+ * Run ledger gutter: each agent turn is a stack of grid rows, [88px gutter | content]. The gutter
  * entry for a block sits on the same row as the block, so figures line up without any measuring.
  * A 1px vertical rule is the left border of every content cell (contiguous rows join up), and a
  * short accent segment at its foot marks a response that is still streaming.
@@ -58,10 +58,11 @@ export function LedgerRow({
 }) {
   if (narrow) return <div className="py-[6px] min-w-0">{children}</div>;
   return (
-    <div className="grid grid-cols-[72px_minmax(0,1fr)]">
+    // 88px fits "12,345 tokens" on one line at text-meta; nowrap keeps figures from breaking.
+    <div className="grid grid-cols-[88px_minmax(0,1fr)]">
       <div
         className={[
-          'pr-3 pt-[7px] text-right text-meta leading-[1.45] tabular-nums',
+          'pr-3 pt-[7px] text-right text-meta leading-[1.45] tabular-nums whitespace-nowrap',
           TONE_CLASS[cell?.tone ?? 'default'],
         ].join(' ')}
       >

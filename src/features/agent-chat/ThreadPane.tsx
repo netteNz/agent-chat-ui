@@ -276,15 +276,17 @@ export function ThreadPane({
               {/* Starters are generated from the agent's real tools. They only fill the composer;
                   the user reads and sends. */}
               {agent && starters.length > 0 && (
-                <ul className="m-0 p-0 list-none flex flex-col items-start gap-1">
+                // Stems sit on a hairline rule, the same device as the run ledger, so they read
+                // as entries you can pick rather than loose sentences.
+                <ul className="m-0 p-0 list-none flex flex-col items-stretch border-l border-rule max-w-[420px]">
                   {starters.map((text) => (
                     <li key={text}>
                       <button
                         type="button"
                         onClick={() => onStarter(text)}
-                        className="focus-inset bg-transparent border-0 p-0 py-1 text-ui text-fg-3 hover:text-fg-1 font-sans text-left cursor-pointer transition-colors duration-(--dur-fast)"
+                        className="focus-inset w-full -ml-px border-0 border-l border-transparent hover:border-fg-5 bg-transparent hover:bg-surface-hover pl-4 pr-3 py-2 text-ui text-fg-2 hover:text-fg-1 font-sans text-left cursor-pointer transition-colors duration-(--dur-fast)"
                       >
-                        {text}
+                        {text.trimEnd()}…
                       </button>
                     </li>
                   ))}

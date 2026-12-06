@@ -635,11 +635,10 @@ describe('AgentChat empty state', () => {
 
     // Duplicate tool labels collapse to one starter.
     const starter = screen.getByRole('button', { name: /vault search/ });
-    expect(screen.getAllByRole('button', { name: /Show me what you can do/ })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: /^Use .+ to…$/ })).toHaveLength(2);
     await user.click(starter);
-    expect(screen.getByRole('combobox', { name: 'Message' })).toHaveValue(
-      'Show me what you can do with vault search.',
-    );
+    // Fills an open stem (with trailing space) for the user to finish.
+    expect(screen.getByRole('combobox', { name: 'Message' })).toHaveValue('Use vault search to ');
     expect(fake.runtime.startTurn).not.toHaveBeenCalled();
   });
 });

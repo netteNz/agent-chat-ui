@@ -23,8 +23,9 @@ function toToolCall(t: ToolRecord): ToolCall {
   return {
     id: t.id,
     name: t.name,
-    // MCP rows show the server label; everything else shows what kind of tool it was.
-    target: t.server ?? t.kind,
+    // MCP rows show the server label. Plain function tools are the common case, so "function"
+    // on every row is noise; other kinds (file search, code interpreter…) still say what they are.
+    target: t.server ?? (t.kind === 'function' ? undefined : t.kind),
     status: t.status,
     duration: d != null ? fmtSecs(d) : undefined,
     input: formatValue(t.args) || undefined,

@@ -42,10 +42,10 @@ const now = () => Date.now() / 1000;
 const ago = (hours: number) => now() - hours * 3600;
 
 const CONVERSATIONS: ConversationSummary[] = [
-  { id: 'mock_c1', title: 'Q3 exposure by sector', createdAt: ago(0.5) },
+  { id: 'mock_c1', title: 'Why did the energy basket lag?', createdAt: ago(0.5) },
   { id: 'mock_c2', title: 'Summarize the latest 10-K for ACME', createdAt: ago(3) },
   { id: 'mock_c3', title: 'Rebalance drift check', createdAt: ago(26) },
-  { id: 'mock_c4', title: 'Why did the energy basket lag?', createdAt: ago(80) },
+  { id: 'mock_c4', title: 'Q3 exposure by sector', createdAt: ago(80) },
 ];
 
 const ANSWER = `Energy lagged mainly because of **two** things:

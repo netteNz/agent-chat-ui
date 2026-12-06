@@ -97,9 +97,9 @@ export function ToolCallRow({
         {st === 'running' ? (
           <Icon name="loader-circle" size={14} spin color="var(--accent)" />
         ) : st === 'cancelled' ? (
-          <Icon name="x" size={14} color="var(--accent-text)" />
+          <Icon name="x" size={14} color="var(--text-muted)" />
         ) : st === 'failed' ? (
-          <Icon name="triangle-alert" size={14} color="var(--accent-text)" />
+          <Icon name="triangle-alert" size={14} color="var(--loss)" />
         ) : (
           <span
             className={[

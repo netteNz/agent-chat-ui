@@ -142,6 +142,9 @@ export function InspectorPane({
     .split('\n')
     .find((l) => l.trim())
     ?.replace(/^#+\s*/, '')
+    // The title is plain text, so drop inline markdown emphasis/code marks ("**two**" → "two").
+    // Single underscores are left alone: they're usually part of identifiers like vault_search.
+    .replace(/\*\*|__|\*|`|~~/g, '')
     .slice(0, 90);
 
   return (
