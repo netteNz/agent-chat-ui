@@ -35,6 +35,10 @@ export interface ComposerProps {
   onKeyDown?: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
   onBlur?: () => void;
   textareaRef?: React.RefObject<HTMLTextAreaElement | null>;
+  /** id of the CommandMenu listbox; wires the textarea up as its combobox (aria-controls). */
+  menuId?: string;
+  /** id of the highlighted option (aria-activedescendant). */
+  activeOptionId?: string;
 }
 
 export function Composer({
@@ -58,6 +62,8 @@ export function Composer({
   onKeyDown,
   onBlur,
   textareaRef,
+  menuId,
+  activeOptionId,
 }: ComposerProps) {
   const internalRef = React.useRef<HTMLTextAreaElement | null>(null);
   const taRef = textareaRef ?? internalRef;
@@ -78,6 +84,10 @@ export function Composer({
   }, [value, grow, taRef]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // IME guard: Enter confirms a composition candidate (Japanese, Chinese, Korean...). Browsers
+    // report it with isComposing, and Safari fires the keydown just after compositionend with
+    // keyCode 229, so check both. Never send (or pick a menu item) mid-composition.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     onKeyDown?.(e);
     if (e.defaultPrevented) return;
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -92,18 +102,16 @@ export function Composer({
     <div className="relative flex flex-col gap-2">
       {queue.length > 0 && (
         <div className="border border-rule rounded-lg overflow-hidden bg-surface-pane">
-          <div className="flex items-center gap-2 px-[10px] py-[6px] border-b border-rule text-[11px] tracking-[0.08em] uppercase font-semibold text-text-label">
+          <div className="flex items-center gap-2 px-[10px] py-[6px] border-b border-rule text-meta font-semibold text-text-label">
             <Icon name="list-ordered" size={12} />
-            <span>Queued · {queue.length}</span>
+            <span>{queue.length} queued</span>
           </div>
           {queue.map((q, i) => (
             <div
               key={`${i}-${q}`}
-              className="flex items-center gap-[10px] py-[6px] pr-[6px] pl-[10px] text-[13px] text-fg-3"
+              className="flex items-center gap-[10px] py-[6px] pr-[6px] pl-[10px] text-ui text-fg-3"
             >
-              <span className="font-mono text-[11.5px] text-text-faint tabular-nums">
-                {String(i + 1).padStart(2, '0')}
-              </span>
+              <span className="text-meta text-text-faint tabular-nums">{i + 1}</span>
               <span className="flex-1 min-w-0 truncate">{q}</span>
               {!running && onRunQueued && (
                 <IconButton
@@ -111,7 +119,7 @@ export function Composer({
                   label="Run now"
                   size={26}
                   onClick={() => onRunQueued(i)}
-                  style={{ color: 'var(--accent-text)' }}
+                  tone="accent"
                 />
               )}
               {onRemoveQueued && (
@@ -133,7 +141,7 @@ export function Composer({
         </div>
       )}
 
-      <div className="bg-surface-raised border border-border focus-within:border-border-focus rounded-2xl flex flex-col transition-colors duration-150">
+      <div className="bg-surface-raised border border-border focus-within:border-accent rounded-2xl flex flex-col transition-colors duration-(--dur-fast)">
         {context.length > 0 && (
           <div className="flex flex-wrap gap-[6px] px-3 pt-[10px]">
             {context.map((c) => (
@@ -150,6 +158,12 @@ export function Composer({
         <textarea
           ref={taRef}
           rows={1}
+          aria-label="Message"
+          role={menuId ? 'combobox' : undefined}
+          aria-expanded={menuId ? Boolean(menu) : undefined}
+          aria-haspopup={menuId ? 'listbox' : undefined}
+          aria-controls={menu ? menuId : undefined}
+          aria-activedescendant={menu ? activeOptionId : undefined}
           value={value}
           onBlur={onBlur}
           onChange={(e) => {
@@ -160,7 +174,7 @@ export function Composer({
           placeholder={
             placeholder ||
             (running
-              ? 'Add a follow-up. It runs when this step finishes'
+              ? 'Add a follow-up. It runs when this step finishes.'
               : 'Message the agent. @ to mention an uploaded file')
           }
           className="w-full min-h-[50px] max-h-[200px] resize-none bg-transparent border-0 outline-none text-fg-1 font-sans text-body leading-[1.55] pt-[13px] px-[14px] pb-1"
@@ -177,12 +191,12 @@ export function Composer({
           <span className="w-[1px] h-[18px] bg-border mx-[6px] flex-none" />
           {source && (
             <Button variant="ghost" size="sm" icon="database" iconRight="chevron-down">
-              <span className="font-mono text-[12px]">{source}</span>
+              <span className="text-meta">{source}</span>
             </Button>
           )}
           <div className="flex-1 min-w-0" />
-          <span className="text-[11.5px] text-text-faint mr-2 whitespace-nowrap truncate min-w-0">
-            {running ? (canSend ? '↵ to queue' : '') : '↵ Send · ⇧↵ New line'}
+          <span className="text-meta text-text-faint mr-2 whitespace-nowrap truncate min-w-0">
+            {running ? (canSend ? 'Enter to queue' : '') : 'Enter to send, Shift+Enter for a new line'}
           </span>
           {running && (
             <Button
@@ -209,7 +223,7 @@ export function Composer({
       </div>
 
       {disclaimer !== null && (
-        <div className="text-[11.5px] text-text-faint">
+        <div className="text-meta text-text-faint">
           {disclaimer || 'The agent can make mistakes. Verify important information.'}
         </div>
       )}

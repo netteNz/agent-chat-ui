@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { AgentChat } from '../features/agent-chat/AgentChat.tsx';
@@ -43,14 +43,14 @@ describe('AgentChat shell (layout)', () => {
     expect(screen.getByLabelText('Conversations')).toBeInTheDocument();
     expect(screen.getByLabelText('Inspector')).toBeInTheDocument();
 
-    const layoutTabs = screen.getByRole('tablist', { name: 'Workspace layout' });
-    await user.click(within(layoutTabs).getByRole('tab', { name: 'Artifact' }));
+    const layoutTabs = screen.getByRole('radiogroup', { name: 'Workspace layout' });
+    await user.click(within(layoutTabs).getByRole('radio', { name: 'Artifact' }));
     expect(root).toHaveAttribute('data-layout', 'artifact-first');
     expect(window.location.search).toContain('layout=artifact-first');
     expect(screen.queryByLabelText('Conversations')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Inspector')).toBeInTheDocument();
 
-    await user.click(within(layoutTabs).getByRole('tab', { name: 'Focus' }));
+    await user.click(within(layoutTabs).getByRole('radio', { name: 'Focus' }));
     expect(root).toHaveAttribute('data-layout', 'focus');
     expect(window.location.search).toContain('layout=focus');
     expect(screen.getByLabelText('Conversations')).toBeInTheDocument();
@@ -202,7 +202,7 @@ describe('AgentChat streaming turns', () => {
         { type: 'tool_started', id: 'call_2', kind: 'openapi', name: 'getThing' },
       );
     });
-    expect(await screen.findByText('2 steps · running')).toBeInTheDocument();
+    expect(await screen.findAllByText('Running…')).toHaveLength(2);
     act(() => {
       run.emit(
         { type: 'tool_completed', id: 'call_1', status: 'done', output: 'found it' },
@@ -212,7 +212,7 @@ describe('AgentChat streaming turns', () => {
       run.finish();
     });
     expect(await screen.findByText('Failed')).toBeInTheDocument();
-    expect(screen.queryByText('2 steps · running')).not.toBeInTheDocument();
+    expect(screen.queryByText('Running…')).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /search_docs/ }));
     expect(screen.getByText('found it')).toBeInTheDocument();
@@ -325,7 +325,7 @@ describe('AgentChat streaming turns', () => {
       run.finish('failed');
     });
     expect(await screen.findByRole('alert')).toHaveTextContent('Upstream exploded');
-    expect(container.querySelector('.animate-ds-blink')).toBeNull();
+    expect(container.querySelector('[data-ledger-cursor]')).toBeNull();
     expect(screen.queryByText('Working')).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Retry' }));
@@ -356,7 +356,7 @@ describe('AgentChat streaming turns', () => {
     act(() => run.emit({ type: 'tool_started', id: 't1', kind: 'function', name: 'slow_tool' }));
 
     await user.type(await screen.findByPlaceholderText(/Add a follow-up/), 'Queued second{Enter}');
-    expect(screen.getByText('Queued · 1')).toBeInTheDocument();
+    expect(screen.getByText('1 queued')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Stop' }));
     expect(fake.runtime.cancel).toHaveBeenCalledWith(run.runId);
@@ -375,11 +375,11 @@ describe('AgentChat streaming turns', () => {
     const convA = first.convId;
 
     await user.type(await screen.findByPlaceholderText(/Add a follow-up/), 'Queued for A{Enter}');
-    expect(screen.getByText('Queued · 1')).toBeInTheDocument();
+    expect(screen.getByText('1 queued')).toBeInTheDocument();
 
     // Switch to a fresh chat; the queue is per-conversation and is hidden here.
     await user.click(screen.getByRole('button', { name: /New chat/ }));
-    expect(screen.queryByText('Queued · 1')).not.toBeInTheDocument();
+    expect(screen.queryByText('1 queued')).not.toBeInTheDocument();
 
     act(() => first.finish());
     await waitFor(() => expect(fake.runs).toHaveLength(2), { timeout: 2000 });
@@ -412,7 +412,7 @@ describe('AgentChat markdown safety', () => {
     expect(container.querySelector('img')).toBeNull();
     expect((window as unknown as { __pwned?: number }).__pwned).toBeUndefined();
 
-    const good = pane().getAllByRole('link', { name: 'docs' })[0]!;
+    const good = pane().getAllByRole('link', { name: /^docs/ })[0]!;
     expect(good).toHaveAttribute('target', '_blank');
     expect(good).toHaveAttribute('rel', 'noopener noreferrer');
     // react-markdown's default URL transform strips javascript: hrefs.
@@ -444,7 +444,7 @@ describe('AgentChat inspector and files', () => {
     await user.click(await screen.findByRole('button', { name: 'Open in inspector' }));
     const inspector = screen.getByLabelText('Inspector');
     expect(within(inspector).getAllByRole('heading', { name: 'Findings' }).length).toBeGreaterThan(0);
-    expect(within(inspector).getByRole('link', { name: 'Source doc' })).toHaveAttribute(
+    expect(within(inspector).getByRole('link', { name: /^Source doc/ })).toHaveAttribute(
       'rel',
       'noopener noreferrer',
     );
@@ -543,11 +543,183 @@ describe('AgentChat inspector and files', () => {
 
     const upBtn = screen.getByRole('button', { name: 'Good response' });
     await user.click(upBtn);
-    expect(upBtn).toHaveStyle({ color: 'var(--accent-text)' });
+    expect(upBtn).toHaveClass('text-accent-text');
     await user.click(upBtn);
-    expect(upBtn).not.toHaveStyle({ color: 'var(--accent-text)' });
+    expect(upBtn).not.toHaveClass('text-accent-text');
 
     await user.keyboard('{Meta>}n{/Meta}');
     expect(screen.getByRole('heading', { name: 'Test Agent' })).toBeInTheDocument();
+  });
+});
+
+describe('AgentChat UX correctness', () => {
+  it('only auto-scrolls while pinned to the bottom, and offers Jump to latest when it is not', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime();
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    const run = await startRun(fake, user, 'Stream a lot');
+
+    // jsdom has no layout: fake a 400px viewport over 1000px of content.
+    const scroller = screen.getByTestId('thread-scroll');
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 1000 });
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 400 });
+
+    act(() => run.emit({ type: 'text_delta', itemId: 'm', delta: 'first ' }));
+    expect(scroller.scrollTop).toBe(1000); // pinned: followed the stream
+
+    // Reader scrolls up past the 48px threshold.
+    scroller.scrollTop = 100;
+    fireEvent.scroll(scroller);
+    act(() => run.emit({ type: 'text_delta', itemId: 'm', delta: 'more ' }));
+    expect(scroller.scrollTop).toBe(100); // not dragged back down
+    const jump = screen.getByRole('button', { name: /Jump to latest/ });
+
+    await user.click(jump);
+    expect(scroller.scrollTop).toBe(1000);
+    expect(screen.queryByRole('button', { name: /Jump to latest/ })).not.toBeInTheDocument();
+
+    // Scrolled up again when the run finishes: the way back must not disappear with the run.
+    scroller.scrollTop = 100;
+    fireEvent.scroll(scroller);
+    act(() => run.finish());
+    await pane().findByRole('button', { name: 'Copy' });
+    expect(screen.getByRole('button', { name: /Jump to latest/ })).toBeInTheDocument();
+  });
+
+  it('opens the narrow-screen inspector as a modal dialog and returns focus on Esc', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime();
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    act(() => triggerResizeObserverWidth(800));
+
+    const opener = await screen.findByRole('button', { name: 'Show panel' });
+    await user.click(opener);
+    const sheet = await screen.findByRole('dialog', { name: 'Inspector' });
+    expect(sheet).toHaveAttribute('aria-modal', 'true');
+    expect(sheet).toHaveFocus();
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(opener).toHaveFocus();
+  });
+
+  it('announces only real run transitions, not conversation switches', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime({ conversations: [{ id: 'c_idle', title: 'Idle chat' }] });
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    const status = () => screen.getAllByRole('status').find((el) => el.className.includes('sr-only'))!;
+
+    const run = await startRun(fake, user, 'Go');
+    await waitFor(() => expect(status()).toHaveTextContent('Response started'));
+
+    // Switch to an idle conversation while the run continues: no "finished".
+    await user.click(screen.getByRole('button', { name: /Idle chat/ }));
+    expect(status()).toHaveTextContent('Response started');
+    expect(run.cancelled).toBe(false);
+  });
+
+  it('does not send on Enter while an IME composition is active', async () => {
+    const fake = createFakeRuntime();
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    const ta = screen.getByRole('combobox', { name: 'Message' });
+    fireEvent.change(ta, { target: { value: 'こんにちは' } });
+
+    fireEvent.keyDown(ta, { key: 'Enter', isComposing: true });
+    expect(fake.runtime.startTurn).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(ta, { key: 'Enter' });
+    await waitFor(() => expect(fake.runtime.startTurn).toHaveBeenCalled());
+  });
+
+  it('Ctrl+N starts a new chat like Cmd+N', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime({ conversations: [{ id: 'c1', title: 'Old chat' }] });
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    await user.click(await screen.findByRole('button', { name: /Old chat/ }));
+    await user.keyboard('{Control>}n{/Control}');
+    expect(screen.getByRole('heading', { name: 'Test Agent' })).toBeInTheDocument();
+  });
+
+  it('layout switcher is a radiogroup that moves with the arrow keys', async () => {
+    const user = userEvent.setup();
+    const { runtime } = createFakeRuntime();
+    render(<AgentChat runtime={runtime} />);
+    await ready();
+    const chat = screen.getByRole('radio', { name: 'Chat' });
+    expect(chat).toBeChecked();
+    chat.focus();
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByRole('radio', { name: 'Artifact' })).toBeChecked();
+  });
+});
+
+describe('AgentChat run ledger', () => {
+  it('shows the live cursor only while streaming, then total and tokens in the gutter', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime();
+    const { container } = render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    const run = await startRun(fake, user, 'Ledger please');
+
+    act(() => run.emit({ type: 'text_delta', itemId: 'm', delta: 'Working on it.' }));
+    expect(container.querySelectorAll('[data-ledger-cursor]')).toHaveLength(1);
+
+    act(() => {
+      run.emit({ type: 'usage', input: 1000, output: 240 });
+      run.finish();
+    });
+    expect(await screen.findByText('1,240 tokens')).toBeInTheDocument();
+    expect(container.querySelector('[data-ledger-cursor]')).toBeNull();
+  });
+
+  it('collapses the gutter to one inline line when the thread is narrow', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime();
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    const run = await startRun(fake, user, 'Narrow please');
+    act(() => {
+      run.emit({ type: 'text_delta', itemId: 'm', delta: 'Done.' });
+      run.emit({ type: 'usage', input: 100, output: 20 });
+      run.finish();
+    });
+    await pane().findByRole('button', { name: 'Copy' });
+
+    act(() => triggerResizeObserverWidth(500));
+    // Exactly one place carries the figures: the inline line, not a gutter cell.
+    expect(await screen.findAllByText('120 tokens')).toHaveLength(1);
+  });
+});
+
+describe('AgentChat empty state', () => {
+  it('offers starters built from the agent tools; picking one fills the composer without sending', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime({
+      agent: {
+        name: 'Test Agent',
+        description: 'Answers test questions.',
+        model: 'gpt-test',
+        tools: [
+          { type: 'function', label: 'vault_search' },
+          { type: 'function', label: 'vault_search' },
+          { type: 'mcp', label: 'docs' },
+        ],
+      },
+    });
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+
+    // Duplicate tool labels collapse to one starter.
+    const starter = screen.getByRole('button', { name: /vault search/ });
+    expect(screen.getAllByRole('button', { name: /^Use .+ to…$/ })).toHaveLength(2);
+    await user.click(starter);
+    // Fills an open stem (with trailing space) for the user to finish.
+    expect(screen.getByRole('combobox', { name: 'Message' })).toHaveValue('Use vault search to ');
+    expect(fake.runtime.startTurn).not.toHaveBeenCalled();
   });
 });

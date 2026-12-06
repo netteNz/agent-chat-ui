@@ -1,3 +1,4 @@
+import React from 'react';
 import { Markdown } from '../../components/chat/Markdown.tsx';
 import { hostOf, isHttpUrl, isObsidianOpenUri } from '../../components/chat/links.ts';
 import { formatValue } from '../../components/chat/formatValue.ts';
@@ -13,9 +14,10 @@ import { TraceSpan } from '../../components/panes/TraceSpan.tsx';
 import type { AgentTurn, AttachedFile, InspectorTab } from './types.ts';
 
 export interface InspectorPaneProps {
+  /** Render as a right-edge sheet over the thread (narrow viewports) instead of a grid column. */
+  overlay?: boolean;
   tab: InspectorTab;
   onTabChange: (tab: InspectorTab) => void;
-  agentName: string;
   artifactTurn: AgentTurn | null;
   traceTurn: AgentTurn | null;
   fullscreen: boolean;
@@ -106,13 +108,13 @@ function download(filename: string, text: string) {
 }
 
 const Empty = ({ children }: { children: string }) => (
-  <div className="p-5 text-[13px] leading-[1.6] text-text-muted">{children}</div>
+  <div className="p-5 text-ui leading-[1.6] text-text-muted">{children}</div>
 );
 
 export function InspectorPane({
+  overlay = false,
   tab,
   onTabChange,
-  agentName,
   artifactTurn,
   traceTurn,
   fullscreen,
@@ -141,12 +143,57 @@ export function InspectorPane({
     .split('\n')
     .find((l) => l.trim())
     ?.replace(/^#+\s*/, '')
+    // The title is plain text, so drop inline markdown emphasis/code marks ("**two**" → "two").
+    // Single underscores are left alone: they're usually part of identifiers like vault_search.
+    .replace(/\*\*|__|\*|`|~~/g, '')
     .slice(0, 90);
+
+  // As an overlay sheet the inspector is modal: move focus in, keep Tab inside, and give focus
+  // back to whatever opened it when the sheet closes (or stops being a sheet).
+  const sheetRef = React.useRef<HTMLElement | null>(null);
+  React.useEffect(() => {
+    if (!overlay) return;
+    const sheet = sheetRef.current;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    sheet?.focus();
+    return () => {
+      const active = document.activeElement;
+      // Only steal focus back if it's still in the sheet (or lost to <body>).
+      if (!active || active === document.body || sheet?.contains(active)) opener?.focus();
+    };
+  }, [overlay]);
+
+  const trapTab = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (!overlay || e.key !== 'Tab' || !sheetRef.current) return;
+    const focusables = Array.from(
+      sheetRef.current.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), summary, [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (!first || !last) return;
+    const active = document.activeElement;
+    if (e.shiftKey && (active === first || active === sheetRef.current)) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && active === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
 
   return (
     <aside
+      ref={sheetRef}
       aria-label="Inspector"
-      className="col-start-4 row-start-1 flex flex-col min-w-0 min-h-0 bg-surface-pane border-l-2 border-rule-strong overflow-hidden"
+      {...(overlay ? { role: 'dialog', 'aria-modal': true, tabIndex: -1, onKeyDown: trapTab } : {})}
+      className={[
+        'flex flex-col min-w-0 min-h-0 bg-surface-pane border-l-2 border-rule-strong overflow-hidden',
+        overlay
+          ? 'absolute inset-y-0 right-0 z-30 w-[min(var(--inspector-w),100%)] shadow-popover'
+          : 'col-start-4 row-start-1',
+      ].join(' ')}
     >
       <PaneHeader
         style={{ paddingLeft: 12, paddingRight: 10 }}
@@ -165,16 +212,15 @@ export function InspectorPane({
             <>
               <div className="flex-none pt-4 px-5 pb-[14px] flex flex-col gap-3 border-b-2 border-rule-strong">
                 <div className="flex flex-col gap-1">
-                  <span className="text-[11px] tracking-[0.08em] uppercase font-semibold text-accent-text">
-                    Answer
-                  </span>
-                  <h2 className="m-0 text-[20px] leading-[1.2] font-extrabold tracking-[-0.015em] text-fg-1">
+                  <h2 className="m-0 text-title leading-[1.2] font-extrabold tracking-[-0.015em] text-fg-1">
                     {title}
                   </h2>
-                  <span className="text-[12.5px] text-text-muted">
-                    {[agentName, artifactTurn.time, `${artifactTurn.citations.length} sources`]
-                      .filter(Boolean)
-                      .join(' · ')}
+                  <span className="flex gap-3 text-meta text-text-muted">
+                    {artifactTurn.time && <span>{artifactTurn.time}</span>}
+                    <span>
+                      {artifactTurn.citations.length}{' '}
+                      {artifactTurn.citations.length === 1 ? 'source' : 'sources'}
+                    </span>
                   </span>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
@@ -208,8 +254,8 @@ export function InspectorPane({
                 <article className="max-w-[680px] flex flex-col gap-[14px]">
                   <Markdown>{artifactTurn.text}</Markdown>
                   {artifactTurn.citations.length > 0 && (
-                    <div className="mt-[6px] pt-3 border-t border-rule text-[12px] leading-[1.7] text-text-label">
-                      <div className="text-[11px] tracking-[0.08em] uppercase font-semibold mb-1">
+                    <div className="mt-[6px] pt-3 border-t border-rule text-meta leading-[1.7] text-text-label">
+                      <div className="text-meta font-semibold mb-1">
                         Sources
                       </div>
                       {artifactTurn.citations.map((c, i) => (
@@ -227,11 +273,12 @@ export function InspectorPane({
                               href={c.url}
                               target="_blank"
                               rel="noopener noreferrer"
+                              aria-label={`${c.title ?? c.url} (opens ${hostOf(c.url)} in a new tab)`}
                               className="text-accent-text underline underline-offset-2"
                             >
                               {c.title ?? c.url}
                             </a>
-                            <span className="ml-1 text-[11px]">↗ {hostOf(c.url)}</span>
+                            <span aria-hidden="true" className="ml-1 text-meta">{hostOf(c.url)}</span>
                             </>
                           ) : (
                             <span>{c.title ?? c.fileId}</span>
@@ -254,16 +301,10 @@ export function InspectorPane({
           ) : (
             <>
               <div className="px-5 py-4 flex flex-col gap-3 border-b-2 border-rule-strong">
-                <div className="flex items-center gap-2 text-[12.5px] text-text-muted flex-wrap">
-                  <span className="font-mono text-fg-2">{traceTurn.runId ?? 'pending'}</span>
-                  {traceTurn.startedAt != null && (
-                    <>
-                      <span className="text-border-hover">·</span>
-                      <span>Started {clock(traceTurn.startedAt)}</span>
-                    </>
-                  )}
-                  <span className="text-border-hover">·</span>
+                <div className="flex items-center gap-x-3 gap-y-1 text-meta text-text-muted flex-wrap">
                   <span className="text-fg-2 capitalize">{traceTurn.status.replace('_', ' ')}</span>
+                  {traceTurn.startedAt != null && <span>Started {clock(traceTurn.startedAt)}</span>}
+                  <span className="text-fg-5">{traceTurn.runId ?? 'pending'}</span>
                 </div>
 
                 {/* Gap-on-rule 4-tile trace summary grid */}
@@ -275,14 +316,14 @@ export function InspectorPane({
                     { label: 'Output tokens', value: traceTurn.usage ? traceTurn.usage.output.toLocaleString() : '—' },
                   ].map((stat) => (
                     <div key={stat.label} className="bg-surface-pane px-3 py-[10px] flex flex-col gap-[2px]">
-                      <span className="text-[11.5px] text-text-label">{stat.label}</span>
-                      <span className="text-[17px] font-bold text-fg-1 tabular-nums">{stat.value}</span>
+                      <span className="text-meta text-text-label">{stat.label}</span>
+                      <span className="text-heading font-bold text-fg-1 tabular-nums">{stat.value}</span>
                     </div>
                   ))}
                 </div>
               </div>
 
-              <div className="flex justify-between px-5 pt-[10px] pb-1 text-[11px] text-text-faint tabular-nums">
+              <div className="flex justify-between px-5 pt-[10px] pb-1 text-meta text-text-faint tabular-nums">
                 {[0, 0.25, 0.5, 0.75, 1].map((f) => (
                   <span key={f}>{(trace.total * f).toFixed(1)}s</span>
                 ))}
@@ -340,7 +381,7 @@ export function InspectorPane({
               />
             ))}
             {shownFiles.length === 0 && (
-              <div className="px-2 py-4 flex flex-col gap-2 text-[13px] text-text-muted">
+              <div className="px-2 py-4 flex flex-col gap-2 text-ui text-text-muted">
                 <span className="inline-flex items-center gap-2">
                   <Icon name="paperclip" size={14} />
                   {files.length === 0 ? 'No files yet.' : 'No files match.'}

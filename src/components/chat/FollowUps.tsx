@@ -13,7 +13,7 @@ export function FollowUps({ items, onSelect }: FollowUpsProps) {
           key={text}
           type="button"
           onClick={() => onSelect?.(text)}
-          className="flex items-center gap-[10px] py-[9px] px-0 bg-transparent hover:bg-surface-followup-hover border-0 border-b border-rule text-fg-3 hover:text-fg-1 font-sans text-[13.5px] text-left cursor-pointer transition-colors duration-150"
+          className="flex items-center gap-[10px] py-[9px] px-0 bg-transparent hover:bg-surface-followup-hover border-0 border-b border-rule text-fg-3 hover:text-fg-1 font-sans text-ui text-left cursor-pointer transition-colors duration-(--dur-fast)"
         >
           <Icon name="corner-down-right" size={14} color="var(--text-faint)" />
           <span className="flex-1">{text}</span>

@@ -21,14 +21,14 @@ export function KpiGrid({ items, minCell = 160 }: KpiGridProps) {
     >
       {items.map((k) => (
         <div key={k.label} className="bg-surface-pane px-4 py-[14px] flex flex-col gap-1">
-          <span className="text-[12px] text-text-muted">{k.label}</span>
-          <span className="text-[26px] leading-[1.1] font-extrabold tracking-[-0.02em] text-fg-1 tabular-nums">
+          <span className="text-meta text-text-muted">{k.label}</span>
+          <span className="text-kpi leading-[1.1] font-extrabold tracking-[-0.02em] text-fg-1 tabular-nums">
             {k.value}
           </span>
           {k.delta && (
             <span
               className={[
-                'text-[12px] tabular-nums',
+                'text-meta tabular-nums',
                 k.trend === 'down'
                   ? 'text-text-negative'
                   : k.trend === 'up'

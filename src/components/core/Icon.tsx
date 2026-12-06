@@ -1,5 +1,6 @@
 import type React from 'react';
 import {
+  ArrowDown,
   ArrowRight,
   ArrowUp,
   ArrowUpRight,
@@ -77,6 +78,7 @@ export interface IconProps {
  * Avoids wildcard namespace imports for Vite tree-shaking and eliminates any CDN runtime script.
  */
 const ICON_REGISTRY: Record<string, LucideIcon> = {
+  'arrow-down': ArrowDown,
   'arrow-right': ArrowRight,
   'arrow-up': ArrowUp,
   'arrow-up-right': ArrowUpRight,

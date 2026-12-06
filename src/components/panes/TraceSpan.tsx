@@ -5,7 +5,7 @@ import { Tag } from '../core/Tag.tsx';
 
 export interface TraceSpanProps {
   name: string;
-  /** tool spans draw red bars, model spans neutral. */
+  /** tool spans draw accent bars, model spans neutral. */
   kind?: 'tool' | 'model';
   target?: string;
   /** Seconds from run start. */
@@ -52,7 +52,7 @@ export function TraceSpan({
   return (
     <div
       className={[
-        'border-b border-surface-active transition-colors duration-150',
+        'border-b border-surface-active transition-colors duration-(--dur-fast)',
         isOpen ? 'bg-surface-raised' : 'bg-transparent',
       ].join(' ')}
     >
@@ -61,7 +61,7 @@ export function TraceSpan({
         onClick={handleToggle}
         aria-expanded={isOpen}
         className={[
-          'w-full flex flex-col gap-2 px-5 py-[10px] bg-transparent border-0 text-inherit font-sans text-left cursor-pointer transition-colors duration-150',
+          'w-full flex flex-col gap-2 px-5 py-[10px] bg-transparent border-0 text-inherit font-sans text-left cursor-pointer transition-colors duration-(--dur-fast)',
           isOpen ? '' : 'hover:bg-surface-message',
         ].join(' ')}
       >
@@ -71,14 +71,14 @@ export function TraceSpan({
             size={14}
             color="var(--text-muted)"
           />
-          <span className="font-mono text-[12.5px] text-fg-1 whitespace-nowrap">
+          <span className="font-mono text-mono-ui text-fg-1 whitespace-nowrap">
             {name}
           </span>
           <Tag tone="outline">{kind}</Tag>
-          <span className="flex-1 min-w-0 text-[12.5px] text-text-label truncate">
+          <span className="flex-1 min-w-0 text-meta text-text-label truncate">
             {target}
           </span>
-          <span className="font-mono text-[12px] text-fg-3 tabular-nums">
+          <span className="text-meta text-fg-3 tabular-nums">
             {duration.toFixed(1)}s
           </span>
         </span>
@@ -99,20 +99,20 @@ export function TraceSpan({
         <div className="px-5 pb-[14px] flex flex-col gap-2">
           {input && (
             <>
-              <span className="text-[11px] tracking-[0.08em] uppercase font-semibold text-text-label">
+              <span className="text-meta font-semibold text-text-label">
                 Input
               </span>
-              <pre className="m-0 px-3 py-[10px] bg-surface-code border border-rule rounded-md font-mono text-[12px] leading-[1.6] text-fg-3 whitespace-pre-wrap">
+              <pre className="m-0 px-3 py-[10px] bg-surface-code border border-rule rounded-md font-mono text-code leading-[1.6] text-fg-3 whitespace-pre-wrap">
                 {input}
               </pre>
             </>
           )}
           {output && (
             <>
-              <span className="text-[11px] tracking-[0.08em] uppercase font-semibold text-text-label">
+              <span className="text-meta font-semibold text-text-label">
                 Output
               </span>
-              <pre className="m-0 px-3 py-[10px] bg-surface-code border border-rule rounded-md font-mono text-[12px] leading-[1.6] text-fg-3 whitespace-pre-wrap">
+              <pre className="m-0 px-3 py-[10px] bg-surface-code border border-rule rounded-md font-mono text-code leading-[1.6] text-fg-3 whitespace-pre-wrap">
                 {output}
               </pre>
             </>

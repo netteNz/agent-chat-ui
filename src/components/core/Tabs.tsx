@@ -63,7 +63,7 @@ export function Tabs({ items, value, onChange, style, className = '' }: TabsProp
             onClick={() => onChange?.(t.value)}
             /* -mb-[2px] extends the tab over PaneHeader's 2px bottom rule; the indicator below sits at bottom:-2px to match */
             className={[
-              'flex items-center gap-[7px] px-[10px] -mb-[2px] bg-transparent border-0 font-sans text-[13px] font-semibold cursor-pointer transition-colors duration-150',
+              'focus-inset flex items-center gap-[7px] px-[10px] -mb-[2px] bg-transparent border-0 font-sans text-ui font-semibold cursor-pointer transition-colors duration-(--dur-fast)',
               active ? 'text-fg-1' : 'text-text-muted hover:text-fg-1',
             ].join(' ')}
           >

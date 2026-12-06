@@ -30,7 +30,7 @@ export function DataTable({
     <table
       className={[
         'w-full border-collapse tabular-nums',
-        isGrid ? 'font-mono text-[12px]' : 'font-sans text-[13.5px]',
+        isGrid ? 'font-mono text-code' : 'font-sans text-ui',
       ].join(' ')}
     >
       <thead>
@@ -42,8 +42,8 @@ export function DataTable({
               className={[
                 'border-b-2 border-border whitespace-nowrap',
                 isGrid
-                  ? 'px-3 py-2 text-[12px] tracking-normal normal-case font-medium text-fg-4 bg-surface-message sticky top-0'
-                  : 'py-2 pr-[10px] pl-0 text-[11px] tracking-[0.08em] uppercase font-semibold text-text-label bg-transparent',
+                  ? 'px-3 py-2 text-meta tracking-normal normal-case font-medium text-fg-4 bg-surface-message sticky top-0'
+                  : 'py-2 pr-[10px] pl-0 text-meta font-semibold text-text-label bg-transparent',
               ].join(' ')}
             >
               {c.label}

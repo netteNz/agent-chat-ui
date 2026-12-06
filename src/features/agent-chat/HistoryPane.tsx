@@ -1,4 +1,5 @@
 import { Button } from '../../components/core/Button.tsx';
+import { Icon } from '../../components/core/Icon.tsx';
 import { IconButton } from '../../components/core/IconButton.tsx';
 import { SearchInput } from '../../components/core/SearchInput.tsx';
 import {
@@ -19,7 +20,12 @@ export interface HistoryPaneProps {
   onSelectConv: (id: string) => void;
   onNewChat: () => void;
   onCollapse: () => void;
+  onRetry: () => void;
 }
+
+/** Shortcut hint for the platform: Cmd+N on Apple devices, Ctrl+N elsewhere. */
+const NEW_CHAT_KEY =
+  typeof navigator !== 'undefined' && /mac|iphone|ipad/i.test(navigator.platform) ? '⌘N' : 'Ctrl+N';
 
 export function HistoryPane({
   activeConvId,
@@ -32,6 +38,7 @@ export function HistoryPane({
   onSelectConv,
   onNewChat,
   onCollapse,
+  onRetry,
 }: HistoryPaneProps) {
   return (
     <aside
@@ -50,7 +57,7 @@ export function HistoryPane({
       >
         <button
           type="button"
-          className="flex items-center gap-[6px] bg-transparent border-0 py-1 px-0 text-fg-1 font-sans text-[14px] font-bold cursor-pointer min-w-0"
+          className="flex items-center gap-[6px] bg-transparent border-0 py-1 px-0 text-fg-1 font-sans text-body font-bold cursor-pointer min-w-0"
         >
           <span className="truncate">{agentName}</span>
         </button>
@@ -67,9 +74,7 @@ export function HistoryPane({
         >
           <span className="flex items-center w-full">
             <span className="flex-1">New chat</span>
-            <span className="font-mono text-[11px] text-text-faint font-normal">
-              ⌘ N
-            </span>
+            <span className="text-meta text-text-faint font-normal">{NEW_CHAT_KEY}</span>
           </span>
         </Button>
         <SearchInput
@@ -81,8 +86,15 @@ export function HistoryPane({
 
       <div className="flex-1 min-h-0 overflow-auto px-2 pt-1 pb-4">
         {error && (
-          <div role="alert" className="px-2 py-3 text-[12.5px] text-text-muted">
-            Couldn’t load chats: {error}
+          <div role="alert" className="px-2 py-3 text-ui text-text-muted flex flex-col gap-1">
+            <span className="flex items-center gap-2">
+              <Icon name="triangle-alert" size={14} color="var(--loss)" />
+              Chats didn’t load.
+              <Button variant="link" size="sm" onClick={onRetry}>
+                Retry
+              </Button>
+            </span>
+            <span className="break-words text-text-label">{error}</span>
           </div>
         )}
 
@@ -102,7 +114,7 @@ export function HistoryPane({
         ))}
 
         {sections.length === 0 && !error && (
-          <div className="px-2 py-4 text-text-label text-[13px]">
+          <div className="px-2 py-4 text-text-label text-ui">
             {search ? `No chats match “${search}”.` : 'No conversations yet.'}
           </div>
         )}

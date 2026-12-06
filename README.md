@@ -1,98 +1,98 @@
 # `agent-chat-ui`
 
-React 19 + TypeScript + Vite + Tailwind CSS v4 chat UI with a 3-layout product shell (`chat-first`, `artifact-first`, `focus`), driven by a local **FastAPI** backend that talks to a **Microsoft Foundry agent** (Responses API, new agents API only).
-
-> None of the Foundry integration has been exercised against a live endpoint. The backend and frontend test suites use fakes only. Treat the first real run as a smoke test.
+A chat UI built with React 19, TypeScript, Vite and Tailwind CSS v4. Its product shell has three layouts: `chat-first`, `artifact-first` and `focus`. It talks to a **Microsoft Foundry agent** through a separate local FastAPI backend, [`agent-chat-api`](https://github.com/netteNz/agent-chat-api).
 
 ## Architecture
 
 ```
-Browser (React)                      FastAPI (api/, 127.0.0.1:8787)                Foundry
+Browser (this repo)                              agent-chat-api (127.0.0.1:8787)          Foundry
 useAgentChat
-  POST /api/conversations/{c}/turns ─▶ RunManager.start() ── asyncio task ──▶ responses.create(stream)
-       ◀── {runId}                        │ normalize(): Responses event → UiEvent{seq,at,…}
-  GET  /api/runs/{id}/events (SSE) ◀──────┤ append to the run's event log
-       Last-Event-ID resume; closes ~40 s, `retry: 1000`, heartbeat every 10 s
+  POST /api/conversations/{c}/turns ───────────▶ RunManager (detached asyncio run) ──▶ responses.create(stream)
+  GET  /api/runs/{id}/events  (SSE, Last-Event-ID resume)  ◀── append-only UiEvent log {seq, at, …}
   GET  /api/runs/{id}/events?after=N  (JSON polling fallback, same log)
-  POST /api/runs/{id}/cancel | /approvals
-  GET  /api/conversations, /conversations/{c}/items, /conversations/{c}/active-run, /agent
-  POST /api/files (multipart, ≤ 50 MB)
+  POST /api/runs/{id}/cancel | /approvals,  POST /api/files,  GET /api/conversations …
 ```
 
-- **Runs are detached from HTTP.** A run keeps executing in the backend and writes an append-only log with a monotonic `seq`. Readers resume by `seq` (`Last-Event-ID` or `?after=`), so dropped connections and page reloads lose nothing. Finished runs stay replayable for 15 minutes. One active run per conversation (second turn → `409`; the UI queues client-side).
-- **Function-tool loop.** Function calls requested by the agent are run by the backend (`api/app/tools/registry.py`, empty to start), with a 60 s timeout each and at most 8 rounds; all outputs go back in one continuation call.
-- **MCP approvals.** `mcp_approval_request` becomes an `approval_required` event; the run waits (status `awaiting_approval`) until `POST …/approvals`.
-- **Transport (`runtime/transport.ts`).** `EventSource` first. Because browsers never expose SSE comments, the server also sends a named `heartbeat` event; more than 15 s without any event/heartbeat counts as a stalled window. Two consecutive failed/stalled windows (an error with no intervening `open`, e.g. a 503) switch to polling (1 s, backing off to 4 s). Events are de-duplicated by `seq`. A normal server-side window close is *not* a failure.
-- **Contract.** `api/app/events.py` (Pydantic) is the source of truth; `src/features/agent-chat/runtime/events.ts` mirrors it. `api/tests/fixtures/ui_events.json` is validated by both sides.
-- **Markdown.** Agent replies render through `react-markdown` + `remark-gfm` with no raw-HTML support (no `rehype-raw`); external links open with `rel="noopener noreferrer"` and show their host; only `obsidian://open?vault=…&file=…` is additionally allowed (vault citations).
-- **Vault tools (optional).** Set `VAULT_PATH` and `VAULT_INCLUDE` (allow-list globs) in `api/.env` to register read-only `vault_search/read/links/list/recent` function tools; notes outside the allow-list, `VAULT_EXCLUDE`, `.obsidian/`, `.trash/` and `*.excalidraw.md` are never indexed. To expose them to the agent, run `cd api && uv run python -m scripts.publish_agent` (dry-run diff) and then `--apply`.
-- **Security posture.** The API binds to `127.0.0.1`, has no auth of its own and acts as *your* Azure identity. CORS is an allow-list (`CORS_ORIGINS`, default `http://localhost:5173`). Local hardening: a `Host` allow-list (`127.0.0.1`, `localhost`, plus `ALLOWED_HOSTS`) blocks DNS rebinding; every non-GET `/api` request must carry `X-Agent-Client: web` and, if it has an `Origin`, one listed in `CORS_ORIGINS` (CSRF); the credential is explicit (`AZURE_CREDENTIAL=cli|managed_identity`, never the `DefaultAzureCredential` chain); run errors reach the UI as a generic message plus an error id (details only in the server log). Before any hosted deployment put authentication in front (e.g. Static Web Apps / Entra) and restrict CORS to that origin. Uploaded files and conversations are project-wide resources in Foundry (fine for one user).
-- **Hosting shape.** `staticwebapp.config.json` provides SPA fallback. SWA's `/api` proxy cuts requests at 45 s, so set `VITE_API_BASE_URL` to the backend host to stream directly (CORS allow-list must then include the SWA origin). The production CSP in `staticwebapp.config.json` has `connect-src 'self'`: when the API is cross-origin, add that origin (the `VITE_API_BASE_URL` origin) to `connect-src`.
+**Transport (`runtime/transport.ts`)**
+- The client opens an `EventSource` first.
+- Browsers never expose SSE comments, so the server also sends a named `heartbeat` event.
+- If more than 15 s pass with no event or heartbeat, that window counts as stalled.
+- After two failed or stalled windows in a row, the client switches to polling. Polling starts at 1 s and backs off to 4 s.
+- Events are de-duplicated by `seq`.
+
+**Contract**
+- `runtime/events.ts` mirrors the backend's Pydantic `app/events.py`.
+- `src/__tests__/fixtures/ui_events.json` is a vendored copy of the backend's fixture. The backend owns it. When the contract changes, update both repos.
+
+**Markdown**
+- Agent replies render through `react-markdown` with `remark-gfm`.
+- There is no raw HTML.
+- External links open with `rel="noopener noreferrer"` and show their host.
+- `obsidian://open?vault=…&file=…` is the only extra scheme allowed, for vault citations.
+
+**Hosting shape**
+- `staticwebapp.config.json` provides the SPA fallback.
+- SWA's `/api` proxy cuts requests off at 45 s, so set `VITE_API_BASE_URL` to the backend host to stream directly. The backend's CORS allow-list must then include the SWA origin.
+- The production CSP has `connect-src 'self'`, so add the API origin to it when the API is cross-origin.
 
 ## Setup
 
-Prerequisites: Node 20+, Python 3.13, [uv](https://docs.astral.sh/uv/), Azure CLI.
+Prerequisites: Node 20+. For live runs you also need [`agent-chat-api`](https://github.com/netteNz/agent-chat-api) running on `127.0.0.1:8787`. See its README for Foundry and `az login` setup.
 
 ```bash
 npm install
-cd api && uv sync && cp .env.example .env   # then edit .env (git-ignored)
-az login                                     # AzureCliCredential (AZURE_CREDENTIAL=cli, the default) uses this
 ```
-
-`api/.env` needs `FOUNDRY_PROJECT_ENDPOINT` (your project endpoint) and `FOUNDRY_AGENT_NAME`; `FOUNDRY_AGENT_VERSION` is optional. Your identity needs the **Foundry Agent Consumer** role (least privilege) on the Foundry project. No keys or connection strings are used.
 
 ## Commands
 
-Run from `agent-chat-ui/`:
-
 ```bash
-npm run dev          # Vite (5173) + API (8787) together
-npm run dev:web      # Vite only (proxies /api -> 127.0.0.1:8787)
-npm run dev:api      # uvicorn app.main:create_app --factory --reload
+npm run dev          # Vite (5173), proxies /api -> 127.0.0.1:8787
 npm run typecheck && npm run lint && npm test && npm run build
-npm run test:api     # pytest (fakes only; no network or Azure credentials)
-npm run lint:api     # ruff check + ruff format --check + pyright
+npm audit --omit=dev # supply chain, report-only
 ```
 
-Dev flag `DISABLE_SSE=1` (in `api/.env`) makes the SSE route return 503 so you can watch the client fall back to polling.
+- **Dev mock.** Open `/?mock=1` in dev to run against a scripted in-browser runtime (`src/dev/mockRuntime.ts`) with no backend. Prompt keywords pick a scenario:
+  - `approve`: an approval request
+  - `fail`: a turn error
+  - `slow`: a ~20 s stream, for testing scroll
 
-Launch into a layout with `?layout=chat-first|artifact-first|focus`.
-
-## Verify (supply chain, report-only)
-
-```bash
-npm audit --omit=dev
-cd api && uvx pip-audit
-```
+  The mock is behind `import.meta.env.DEV` and is not in production builds.
+- **Layouts.** Launch into a layout with `?layout=chat-first|artifact-first|focus`.
 
 ## Layout
 
 ```
-api/                     FastAPI app (uv project): config, events, normalize, runs, sse, foundry (SDK behind a protocol), routes/, tools/, tests/
 src/features/agent-chat/
   runtime/               api.ts (REST), transport.ts (SSE→polling), events.ts (contract), mapItems.ts, adapter.ts (AgentRuntime)
   state/                 useAgentChat.ts (hook), reducer.ts (UiEvent → turn)
-  ThreadPane / InspectorPane / HistoryPane / NavRail
-src/components/          design-system components (core, chat incl. Markdown/ApprovalRequest, data, panes)
+  ledger.ts              run-ledger derivation (gutter figures per agent turn)
+  ThreadPane / AgentTurnView / InspectorPane / HistoryPane / NavRail
+src/components/          design-system components (core, chat incl. Markdown/RunLedger/ApprovalRequest, data, panes)
 src/tokens/              design tokens + Tailwind v4 `@theme inline` bridge
+src/dev/                 dev-only mock runtime
 ```
 
-Inspector: **Artifact** (an answer's markdown with Copy, Download `.md`, citations), **Trace** (spans timed from server-stamped timestamps plus token usage), **Files** (uploads for this conversation; upload by button, paperclip or drag-and-drop; `@` mentions them in the composer).
+The Inspector has three tabs:
+- **Artifact:** an answer's markdown, with Copy, a `.md` download and citations.
+- **Trace:** spans timed from server-stamped timestamps, plus token usage.
+- **Files:** uploads for this conversation. Upload with the button, the paperclip, or drag-and-drop; `@` mentions them in the composer.
 
 ## Design system notes
 
-- Tailwind v4 via `@tailwindcss/vite`, wired to the CSS custom properties in `src/tokens/index.css` (`@theme inline`). Fonts are bundled (`@fontsource/archivo`, `@fontsource/jetbrains-mono`); icons come from an explicit `lucide-react` registry in `src/components/core/Icon.tsx`. No CDNs.
-- Warm near-black surfaces, `2px` `--rule-strong` pane dividers, mono `#ec3013` accent, gap-on-rule cell grids, functional-only motion.
+- **Palette ("ledger ink"):** cool near-black surfaces with a cobalt `#2F6BFF` accent. The accent is reserved for primary actions and live state. Red and green are used only for loss and gain, and errors use the loss colour.
+- **Type:** Archivo for all UI. JetBrains Mono is only for code, tool names and arguments. Text is never smaller than 12px, and labels are sentence case.
+- **Run ledger:** each agent turn has a gutter with right-aligned, tabular figures: the start time, offsets for reasoning, tools and the answer, and then the total time and tokens. A cobalt cursor sits at the rule's foot while the turn streams. In a narrow thread it collapses to one inline line. Turns reloaded from history show only their time.
+- **Build details:** Tailwind v4 through `@tailwindcss/vite`, wired to the CSS custom properties in `src/tokens/` with `@theme inline`. Fonts are bundled. Icons come from an explicit `lucide-react` registry. There are no CDNs.
 
 ## Tests
 
-- Frontend (`src/__tests__/`): `agentChat.test.tsx` (layout, collapse, history, streaming, tools, approvals, errors/Retry, Stop, per-conversation queue, markdown safety, uploads) against a test-only fake runtime (`fakeRuntime.ts`); `transport.test.ts` (resume, polling switch, de-dup, stall); `reducer.test.ts`; `contract.test.ts`; `components.test.tsx`.
-- Backend (`api/tests/`): normalizer fixtures, run manager (function loop, round cap, approvals, cancel, 409, eviction), SSE framing/resume/heartbeat, ASGI route tests.
+- Tests live in `src/__tests__/` and run against a test-only fake runtime (`fakeRuntime.ts`):
+  - `agentChat.test.tsx` covers layout, collapse, history, streaming, sticky scroll, tools, approvals, errors and Retry, Stop, the queue, markdown safety, uploads and the empty state.
+  - `transport.test.ts`, `reducer.test.ts`, `ledger.test.ts`, `contract.test.ts` and `components.test.tsx` cover their own modules.
+- Backend tests live in `agent-chat-api`.
 
-## Known limitations / follow-ups
+## Known limitations
 
-- Run log is in memory (one backend instance); scaling out needs a shared store such as Redis Streams.
-- No per-user ownership of conversations/files; single-user only.
-- Conversation listing uses `GET /conversations?agent_name=…` through the OpenAI client's generic request (the SDK has no `conversations.list`); verify against your project.
-- Structured artifacts (a `render_artifact` function tool feeding charts/tables) are not implemented.
-- Deployment (hosting, identity, RBAC) is a separate step.
+- **Single user only.** There is no per-user ownership of conversations or files.
+- **Structured artifacts are not implemented.** That would be a `render_artifact` function tool feeding charts and tables.
+- **Deployment is a separate step.** That covers hosting, identity and RBAC.

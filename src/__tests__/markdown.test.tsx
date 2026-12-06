@@ -22,7 +22,8 @@ describe('Markdown (untrusted model output)', () => {
 
   it('shows the host next to external links so hidden targets are visible', () => {
     render(<Markdown>{'[docs](https://evil.example/x?d=secret)'}</Markdown>);
-    expect(screen.getByText('↗ evil.example')).toBeTruthy();
+    expect(screen.getByText('evil.example')).toBeTruthy();
+    expect(screen.getByRole('link', { name: /docs.*evil\.example/ })).toBeTruthy();
   });
 
   it('allows obsidian://open links (no new tab) but drops other obsidian actions', () => {

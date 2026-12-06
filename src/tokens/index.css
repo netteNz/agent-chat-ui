@@ -65,9 +65,8 @@
   --color-surface-hover: var(--surface-hover);
   --color-surface-active: var(--surface-active);
   --color-surface-code: var(--surface-code);
-  --color-surface-card-hover: #191B1E;
-  --color-surface-starter: #0D0E10;
-  --color-surface-followup-hover: #111215;
+  --color-surface-card-hover: var(--ink-700);
+  --color-surface-followup-hover: var(--ink-800);
 
   --color-rule-strong: var(--rule-strong);
   --color-rule: var(--rule);
@@ -113,6 +112,7 @@
 
   --animate-ds-spin: ds-spin 0.9s linear infinite;
   --animate-ds-blink: ds-blink 1s steps(1) infinite;
+  --animate-ds-breathe: ds-breathe 1.4s var(--ease-in-out) infinite alternate;
   --animate-ds-indeterminate: ds-indeterminate 1.1s var(--ease-in-out) infinite;
   --animate-ds-draw: ds-draw 220ms var(--ease-out) both;
   --animate-ds-highlight: ds-highlight 1.2s var(--ease-out) both;

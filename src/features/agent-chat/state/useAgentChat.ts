@@ -16,6 +16,8 @@ import { isActive } from '../types.ts';
 import { applyEvent, newAgentTurn } from './reducer.ts';
 
 const VALID_LAYOUTS: readonly LayoutMode[] = ['chat-first', 'artifact-first', 'focus'];
+/** Distance from the bottom (px) within which the thread still counts as "at the bottom". */
+const STICKY_PX = 48;
 
 /**
  * Fail a turn client-side (lost stream, start error). Goes through the reducer's own `done`
@@ -189,11 +191,35 @@ export function useAgentChat({
     return () => observer.disconnect();
   }, []);
 
-  // Auto-scroll thread during active streaming updates
+  // Sticky auto-scroll: follow the stream only while the reader is parked at the bottom.
+  // 48px of slack absorbs sub-pixel rounding and the last half-line of a growing paragraph,
+  // so a reader who scrolls up even slightly stops being dragged back down.
+  const atBottomRef = React.useRef(true);
+  const [atBottom, setAtBottom] = React.useState(true);
+
+  const handleThreadScroll = React.useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight <= STICKY_PX;
+    atBottomRef.current = near;
+    setAtBottom((prev) => (prev === near ? prev : near));
+  }, []);
+
+  const jumpToLatest = React.useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    atBottomRef.current = true;
+    setAtBottom(true);
+    el.scrollTop = el.scrollHeight;
+  }, []);
+
   React.useEffect(() => {
     const el = scrollRef.current;
-    if (el && running) el.scrollTop = el.scrollHeight;
-  }, [threads, running]);
+    if (el && running && atBottomRef.current) el.scrollTop = el.scrollHeight;
+    // Re-measure after content or thread changes: "Jump to latest" now shows whenever the
+    // reader isn't at the bottom, so a stale flag from another thread must not linger.
+    handleThreadScroll();
+  }, [threads, running, activeConvId, handleThreadScroll]);
 
   // Close every live subscription & timer on unmount (runs keep going server-side).
   React.useEffect(() => {
@@ -234,6 +260,8 @@ export function useAgentChat({
     };
   }, [runtime, refreshConversations]);
 
+  // Below 900px the inspector becomes an overlay sheet and the layout switcher disappears.
+  const compact = rootWidth > 0 && rootWidth < 900;
   const effectiveHistOpen = histOpen && (rootWidth === 0 || rootWidth >= 1200 || histUserOverride);
   const effectiveInspOpen = inspOpen && (rootWidth === 0 || rootWidth >= 1000 || inspUserOverride);
 
@@ -436,6 +464,9 @@ export function useAgentChat({
         files,
         context: files.map((f) => ({ kind: 'file' as const, label: f.filename })),
       };
+      // Sending is an explicit "take me to the answer": re-pin even if the reader had scrolled up.
+      atBottomRef.current = true;
+      setAtBottom(true);
       setThreads((prev) => ({
         ...prev,
         [key0]: [...(prev[key0] ?? []), userTurn, newAgentTurn(turnId, formatNow())],
@@ -615,6 +646,15 @@ export function useAgentChat({
     setActiveMenuIndex(0);
   }, []);
 
+  /** Put text in the composer without sending (empty-state starters). */
+  const fillDraft = React.useCallback(
+    (text: string) => {
+      handleDraftChange(text);
+      focusComposer();
+    },
+    [handleDraftChange, focusComposer],
+  );
+
   const menuItems: PopoverMenuItem[] = React.useMemo(() => {
     if (popMode !== 'mention') return [];
     const query = (draft.match(/@([\w.-]*)$/)?.[1] ?? '').toLowerCase();
@@ -681,10 +721,12 @@ export function useAgentChat({
     focusComposer();
   }, [focusComposer, clearUnsentFiles]);
 
-  // Global ⌘ N shortcut for starting a new conversation
+  // Global new-chat shortcut
   React.useEffect(() => {
     const onWindowKeyDown = (e: KeyboardEvent) => {
-      if (e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'n') {
+      // Cmd+N (mac) or Ctrl+N (everywhere else). Some browsers reserve Ctrl+N for a new window
+      // and never deliver it to the page; the sidebar button remains the fallback there.
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
         startNewChat();
       }
@@ -787,6 +829,11 @@ export function useAgentChat({
   return {
     rootRef,
     scrollRef,
+    handleThreadScroll,
+    atBottom,
+    jumpToLatest,
+    compact,
+    refreshConversations,
     taRef,
     fileInputRef,
     agent,
@@ -824,6 +871,7 @@ export function useAgentChat({
     runningConvIds: Object.keys(activeRuns),
     draft,
     handleDraftChange,
+    fillDraft,
     handleComposerKeyDown,
     sendDraft,
     submitPrompt,

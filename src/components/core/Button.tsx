@@ -2,7 +2,7 @@ import type React from 'react';
 import { Icon } from './Icon.tsx';
 
 export interface ButtonProps {
-  /** primary = solid red (one per view: Publish, Send); secondary = outlined; subtle = filled neutral (New analysis); ghost = text-only; link = accent text action. */
+  /** primary = solid accent (one per view: Publish, Send); secondary = outlined; subtle = filled neutral (New analysis); ghost = text-only; link = accent text action. */
   variant?: 'primary' | 'secondary' | 'subtle' | 'ghost' | 'link';
   size?: 'sm' | 'md' | 'lg';
   /** Leading Lucide icon name. */
@@ -20,9 +20,9 @@ export interface ButtonProps {
 }
 
 const SIZE_CLASSES: Record<'sm' | 'md' | 'lg', string> = {
-  sm: 'h-[28px] px-2 rounded-sm text-[12.5px]',
-  md: 'h-[32px] px-[10px] rounded-md text-[13px]',
-  lg: 'h-[36px] px-3 rounded-md text-[13px]',
+  sm: 'h-[28px] px-2 rounded-sm text-meta',
+  md: 'h-[32px] px-[10px] rounded-md text-ui',
+  lg: 'h-[36px] px-3 rounded-md text-ui',
 };
 
 const VARIANT_CLASSES: Record<'primary' | 'secondary' | 'subtle' | 'ghost' | 'link', string> = {
@@ -55,7 +55,7 @@ export function Button({
       style={style}
       className={[
         'inline-flex items-center justify-start gap-[6px] font-sans leading-[1.2] text-left whitespace-nowrap',
-        'cursor-pointer disabled:cursor-not-allowed disabled:opacity-45 transition-colors duration-150',
+        'cursor-pointer disabled:cursor-not-allowed disabled:opacity-45 transition-colors duration-(--dur-fast)',
         SIZE_CLASSES[size],
         VARIANT_CLASSES[variant],
         block ? 'w-full flex' : '',

@@ -27,7 +27,7 @@ export function ConversationItem({
       onClick={onClick}
       title={title}
       className={[
-        'flex items-center w-full min-h-[32px] rounded-md border-0 cursor-pointer text-left font-sans text-[13px] transition-colors duration-150',
+        'focus-inset flex items-center w-full min-h-[32px] rounded-md border-0 cursor-pointer text-left font-sans text-ui transition-colors duration-(--dur-fast)',
         icon ? 'gap-[10px] px-2 h-[32px]' : 'gap-2 px-2 py-[6px]',
         active
           ? 'bg-surface-active text-fg-1 font-semibold'
@@ -38,7 +38,7 @@ export function ConversationItem({
       <span className="flex-1 min-w-0 truncate">{title}</span>
       {running && <Icon name="loader-circle" size={13} spin color="var(--accent)" />}
       {count != null && (
-        <span className="text-[11.5px] text-text-faint tabular-nums">{count}</span>
+        <span className="text-meta text-text-faint tabular-nums">{count}</span>
       )}
     </button>
   );
@@ -52,10 +52,10 @@ export interface SectionLabelProps {
 export function SectionLabel({ children, meta }: SectionLabelProps) {
   return (
     <div className="flex items-baseline gap-2 pt-4 px-2 pb-[6px]">
-      <span className="text-[11px] tracking-[0.08em] uppercase font-semibold text-text-label">
+      <span className="text-meta font-semibold text-text-label">
         {children}
       </span>
-      {meta && <span className="text-[11.5px] text-text-faint">{meta}</span>}
+      {meta && <span className="text-meta text-text-faint">{meta}</span>}
     </div>
   );
 }
