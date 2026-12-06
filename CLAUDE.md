@@ -16,6 +16,22 @@ npx vitest run src/__tests__/transport.test.ts -t "<test name substring>"
 - **Live runs:** start the backend from `../agent-chat-api`. A Vite server on a new port gets a **403** from the backend's CSRF guard until its origin is added to `CORS_ORIGINS` in that repo's `.env`.
 - **Windows:** `npm run dev -- --port N` loses the `--` in PowerShell. Use `npx vite --port N --strictPort` instead.
 
+## Local setup (macOS)
+
+Both repos go in one parent directory: `agent-chat-ui/` and `agent-chat-api/`.
+
+- **Prerequisites:** `brew install node uv azure-cli`. Neither repo pins a Node version (no `.nvmrc`, no `engines`). Node 26 from Homebrew passes the gate.
+- **Frontend:** `npm ci`.
+  - npm 11 holds back the install scripts of `esbuild` and `fsevents` until you approve them. The gate and the build pass without them. If file watching is slow, run `npm install-scripts approve fsevents`.
+  - `npm audit` flags only the dev-only vitest packages. `npm audit --omit=dev` is clean.
+- **Backend** (in `../agent-chat-api`): `uv sync` installs Python itself. `pyproject.toml` only asks for `>=3.13` and there is no `.python-version`, so uv picks the newest Python it has (3.15 at the time of writing).
+- **Backend `.env`:** copy `.env.example`, then:
+  - `CORS_ORIGINS` must include `http://localhost:5173`.
+  - `AZURE_CREDENTIAL=cli`, with `az login` done first.
+  - A blank `ALLOWED_HOSTS` is fine: `127.0.0.1` and `localhost` are always allowed.
+- **Run:** start the backend with the `uvicorn` command from that repo's CLAUDE.md, then `npm run dev` here.
+- **Smoke check through the proxy:** `curl localhost:5173/api/health` should return `{"status":"ok"}`. `curl localhost:5173/api/agent` should return the Foundry agent definition, which proves the `az` identity works. In the backend log, a healthy turn is one `POST …/turns 202` followed by a single `GET /api/runs/{id}/events`. Repeated `?after=N` requests mean the SSE fallback to polling kicked in.
+
 ## Architecture
 
 **Runs are detached from HTTP.**
