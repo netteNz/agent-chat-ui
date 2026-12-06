@@ -8,18 +8,18 @@ import type { LayoutMode } from './types.ts';
 
 export interface AgentChatProps {
   layout?: LayoutMode;
-  agentName?: string;
   frameHeight?: string;
+  /** Backend adapter; defaults to the HTTP runtime (tests inject a fake). */
   runtime?: AgentRuntime;
 }
 
 export function AgentChat({
   layout: controlledLayout,
-  agentName = 'Analyst',
   frameHeight = '100vh',
   runtime,
 }: AgentChatProps) {
   const chat = useAgentChat({ layout: controlledLayout, runtime });
+  const agentName = chat.agent?.name ?? 'Agent';
 
   const histWidth = chat.effectiveHistOpen ? '264px' : '0px';
   const gridTemplateColumns =
@@ -33,6 +33,9 @@ export function AgentChat({
     <div
       ref={chat.rootRef}
       data-layout={chat.layout}
+      // Dropping files anywhere in the app uploads them (they become composer chips).
+      onDragOver={(e) => e.dataTransfer?.types.includes('Files') && e.preventDefault()}
+      onDrop={chat.handleDrop}
       style={{
         height: frameHeight,
         gridTemplateColumns,
@@ -40,6 +43,14 @@ export function AgentChat({
       }}
       className="w-full grid grid-rows-[minmax(0,1fr)] bg-surface-app text-fg-1 font-sans text-[13px] leading-[1.45] overflow-hidden relative"
     >
+      <input
+        ref={chat.fileInputRef}
+        type="file"
+        multiple
+        hidden
+        aria-label="Upload files"
+        onChange={chat.handleFileInput}
+      />
       <NavRail
         histOpen={chat.effectiveHistOpen}
         inspOpen={chat.effectiveInspOpen}
@@ -50,11 +61,12 @@ export function AgentChat({
 
       {chat.effectiveHistOpen && !chat.inspFullscreen && (
         <HistoryPane
-          activeConvId={chat.activeConvId}
+          activeConvId={chat.activeConvId ?? ''}
           sections={chat.conversationSections}
           search={chat.convSearch}
-          running={chat.running}
-          runConvId={chat.runConvId}
+          runningConvIds={chat.runningConvIds}
+          agentName={agentName}
+          error={chat.convError}
           onSearchChange={chat.setConvSearch}
           onSelectConv={chat.selectConversation}
           onNewChat={chat.startNewChat}
@@ -64,7 +76,8 @@ export function AgentChat({
 
       {!(chat.inspFullscreen && chat.effectiveInspOpen) && (
         <ThreadPane
-          agentName={agentName}
+          agent={chat.agent}
+          agentError={chat.agentError}
           layout={chat.layout}
           onLayoutChange={chat.setLayoutMode}
           histOpen={chat.effectiveHistOpen}
@@ -75,16 +88,19 @@ export function AgentChat({
           title={chat.headerTitle}
           running={chat.running}
           turns={chat.turns}
+          threadLoading={chat.threadLoading}
+          threadError={chat.threadError}
           scrollRef={chat.scrollRef}
           taRef={chat.taRef}
           draft={chat.draft}
           onDraftChange={chat.handleDraftChange}
           onComposerKeyDown={chat.handleComposerKeyDown}
           onSend={chat.sendDraft}
-          onSubmitPrompt={chat.submitPrompt}
-          onStop={chat.stopRun}
+          onStop={() => void chat.stopRun()}
           chips={chat.chips}
           onRemoveChip={chat.removeChip}
+          uploading={chat.uploading}
+          uploadError={chat.uploadError}
           queue={chat.queue}
           onRemoveQueued={chat.removeQueued}
           onRunQueued={chat.runQueued}
@@ -92,15 +108,13 @@ export function AgentChat({
           onClosePop={() => chat.setPopMode(null)}
           menuItems={chat.menuItems}
           activeMenuIndex={chat.activeMenuIndex}
-          onAttach={chat.attachSampleFile}
+          onAttach={chat.openFilePicker}
           onMention={chat.openMentionMenu}
-          onCommand={chat.openSlashMenu}
           openKeys={chat.openKeys}
           onToggleOpenKey={chat.toggleOpenKey}
           onOpenArtifact={chat.openArtifact}
-          onOpenTrace={(call) => {
-            if (call.id) chat.viewTrace(call.id);
-          }}
+          onOpenTrace={chat.viewTrace}
+          onApprove={(turnId, id, ok) => void chat.resolveApproval(turnId, id, ok)}
           copiedTurnId={chat.copiedTurnId}
           onCopyTurn={chat.copyTurn}
           feedback={chat.feedback}
@@ -113,11 +127,9 @@ export function AgentChat({
         <InspectorPane
           tab={chat.tab}
           onTabChange={chat.setTab}
-          artifactView={chat.artifactView}
-          onArtifactViewChange={chat.setArtifactView}
-          dashVersion={chat.dashVersion}
-          published={chat.published}
-          onTogglePublish={() => chat.setPublished((p) => !p)}
+          agentName={agentName}
+          artifactTurn={chat.artifactTurn}
+          traceTurn={chat.traceTurn}
           fullscreen={chat.inspFullscreen}
           onToggleFullscreen={() => chat.setInspFullscreen((f) => !f)}
           onClose={() => chat.setInspOpen(false)}
@@ -125,11 +137,10 @@ export function AgentChat({
           onToggleOpenKey={chat.toggleOpenKey}
           fileSearch={chat.fileSearch}
           onFileSearchChange={chat.setFileSearch}
-          openSchemas={chat.openSchemas}
-          onToggleSchema={chat.toggleSchema}
-          chips={chat.chips}
-          onAddChip={chat.addChip}
-          onAttachSample={chat.attachSampleFile}
+          files={chat.conversationFiles}
+          chipLabels={chat.chips.map((c) => c.label)}
+          onAddFile={chat.addAttachment}
+          onUpload={chat.openFilePicker}
         />
       )}
     </div>
