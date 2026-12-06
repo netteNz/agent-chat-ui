@@ -205,6 +205,14 @@ export function useAgentChat({
     setAtBottom((prev) => (prev === near ? prev : near));
   }, []);
 
+  // The thread unmounts while the inspector is fullscreen, so streamed updates can't pin it.
+  // On remount the scroller starts at the top: re-pin if the reader was following, then re-measure.
+  const restoreThreadScroll = React.useCallback(() => {
+    const el = scrollRef.current;
+    if (el && atBottomRef.current) el.scrollTop = el.scrollHeight;
+    handleThreadScroll();
+  }, [handleThreadScroll]);
+
   const jumpToLatest = React.useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -832,6 +840,7 @@ export function useAgentChat({
     handleThreadScroll,
     atBottom,
     jumpToLatest,
+    restoreThreadScroll,
     compact,
     refreshConversations,
     taRef,

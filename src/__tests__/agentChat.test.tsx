@@ -587,6 +587,52 @@ describe('AgentChat UX correctness', () => {
     expect(screen.getByRole('button', { name: /Jump to latest/ })).toBeInTheDocument();
   });
 
+  it('restores scroll when the thread remounts after a fullscreen inspector', async () => {
+    // The remounted scroller is a new element whose mount effect restores scroll immediately,
+    // so its fake layout has to exist before it mounts: stub on the prototype, keyed by test id.
+    const isThread = (el: HTMLElement) => el.dataset.testid === 'thread-scroll';
+    const h = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return isThread(this) ? 1000 : 0;
+    });
+    const c = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return isThread(this) ? 400 : 0;
+    });
+    try {
+      const user = userEvent.setup();
+      const fake = createFakeRuntime();
+      render(<AgentChat runtime={fake.runtime} />);
+      await ready();
+      const run = await startRun(fake, user, 'Stream a lot');
+      act(() => run.emit({ type: 'text_delta', itemId: 'm', delta: 'first ' }));
+      if (screen.queryByRole('button', { name: 'Show panel' })) {
+        await user.click(screen.getByRole('button', { name: 'Show panel' }));
+      }
+
+      const roundTrip = async () => {
+        await user.click(await screen.findByRole('button', { name: 'Open full screen' }));
+        expect(screen.queryByTestId('thread-scroll')).not.toBeInTheDocument();
+        act(() => run.emit({ type: 'text_delta', itemId: 'm', delta: 'more ' }));
+        await user.click(screen.getByRole('button', { name: 'Exit full screen' }));
+        return screen.getByTestId('thread-scroll');
+      };
+
+      // Following reader: back at the bottom after remount, no Jump button.
+      const following = await roundTrip();
+      expect(following.scrollTop).toBe(1000);
+      expect(screen.queryByRole('button', { name: /Jump to latest/ })).not.toBeInTheDocument();
+
+      // Parked reader: stays put (fresh scroller starts at 0) and keeps the way back.
+      following.scrollTop = 100;
+      fireEvent.scroll(following);
+      const parked = await roundTrip();
+      expect(parked.scrollTop).not.toBe(1000);
+      expect(screen.getByRole('button', { name: /Jump to latest/ })).toBeInTheDocument();
+    } finally {
+      h.mockRestore();
+      c.mockRestore();
+    }
+  });
+
   it('opens the narrow-screen inspector as a modal dialog and returns focus on Esc', async () => {
     const user = userEvent.setup();
     const fake = createFakeRuntime();

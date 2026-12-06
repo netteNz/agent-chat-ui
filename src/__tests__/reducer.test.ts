@@ -61,6 +61,15 @@ describe('applyEvent', () => {
     expect(t.error?.message).toBe('upstream');
   });
 
+  it('incomplete done also closes running tools (truncated response)', () => {
+    const t = fold([
+      { ...at(1), type: 'tool_started', id: 'c1', kind: 'mcp', name: 'n' },
+      { ...at(2), type: 'done', status: 'incomplete' },
+    ]);
+    expect(t.status).toBe('incomplete');
+    expect(t.tools[0]!.status).toBe('cancelled');
+  });
+
   it('de-duplicates citations', () => {
     const t = fold([
       { ...at(1), type: 'citation', url: 'https://a.invalid', title: 'A' },

@@ -118,6 +118,7 @@ export function AgentChat({
           onScroll={chat.handleThreadScroll}
           atBottom={chat.atBottom}
           onJumpToLatest={chat.jumpToLatest}
+          onThreadMount={chat.restoreThreadScroll}
           compact={chat.compact}
           taRef={chat.taRef}
           draft={chat.draft}
