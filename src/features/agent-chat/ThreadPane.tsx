@@ -298,7 +298,11 @@ export function ThreadPane({
                       open={openKeys[thKey] ?? turn.reasoning.live}
                       onToggle={(next) => onToggleOpenKey(thKey, next)}
                     >
-                      {turn.reasoning.text}
+                      {/* Summaries arrive as markdown (bold headings per step). Same safe renderer as
+                          the answer; descendant overrides keep it in the muted thinking tone. */}
+                      <div className="[&_p]:text-[13.5px] [&_p]:text-text-muted [&_li]:text-[13.5px] [&_li]:text-text-muted [&_strong]:text-fg-3">
+                        <Markdown>{turn.reasoning.text}</Markdown>
+                      </div>
                     </ThinkingBlock>
                   )}
 
