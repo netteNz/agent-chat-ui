@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { parseUiEvent, type UiEvent } from '../features/agent-chat/runtime/events.ts';
-// Same fixture the Pydantic models validate in api/tests/test_normalize.py.
-import raw from '../../api/tests/fixtures/ui_events.json?raw';
+// Vendored copy of agent-chat-api's tests/fixtures/ui_events.json (the backend owns it and its
+// Pydantic models validate the same file). When the contract changes, update both repos.
+import raw from './fixtures/ui_events.json?raw';
 
 describe('UiEvent contract', () => {
   const fixture = JSON.parse(raw) as unknown[];

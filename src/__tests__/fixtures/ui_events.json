@@ -1,0 +1,19 @@
+[
+  {"seq": 1, "at": 1700000000.0, "type": "run_started", "responseId": "resp_1", "conversationId": "conv_1"},
+  {"seq": 2, "at": 1700000000.1, "type": "reasoning_delta", "delta": "Considering the question. "},
+  {"seq": 3, "at": 1700000000.2, "type": "reasoning_done"},
+  {"seq": 4, "at": 1700000000.3, "type": "tool_started", "id": "call_1", "kind": "mcp", "name": "search", "server": "docs", "args": "{\"q\":\"x\"}"},
+  {"seq": 5, "at": 1700000000.4, "type": "tool_completed", "id": "call_1", "status": "done", "output": "ok"},
+  {"seq": 6, "at": 1700000000.5, "type": "tool_completed", "id": "call_2", "status": "failed", "error": "boom"},
+  {"seq": 7, "at": 1700000000.6, "type": "approval_required", "id": "mcpr_1", "name": "delete", "server": "docs", "args": "{}"},
+  {"seq": 8, "at": 1700000000.7, "type": "consent_required", "url": "https://example.invalid/consent", "server": "docs"},
+  {"seq": 9, "at": 1700000000.8, "type": "text_delta", "itemId": "msg_1", "delta": "Hello"},
+  {"seq": 10, "at": 1700000000.9, "type": "citation", "title": "Doc", "url": "https://example.invalid/doc"},
+  {"seq": 11, "at": 1700000001.0, "type": "citation", "title": "report.pdf", "fileId": "file-abc"},
+  {"seq": 12, "at": 1700000001.1, "type": "usage", "input": 10, "output": 5, "reasoning": 2},
+  {"seq": 13, "at": 1700000001.2, "type": "error", "message": "transient", "retryable": true},
+  {"seq": 14, "at": 1700000001.3, "type": "done", "status": "completed"},
+  {"seq": 15, "at": 1700000001.4, "type": "done", "status": "incomplete", "reason": "max_output_tokens"},
+  {"seq": 16, "at": 1700000001.5, "type": "done", "status": "failed", "reason": "x"},
+  {"seq": 17, "at": 1700000001.6, "type": "done", "status": "cancelled"}
+]
