@@ -16,7 +16,9 @@
     "@fontsource/jetbrains-mono": "^5.2.5",
     "lucide-react": "^0.475.0",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
     "@eslint/js": "^9.21.0",

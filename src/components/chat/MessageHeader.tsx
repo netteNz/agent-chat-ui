@@ -1,6 +1,6 @@
 export interface MessageHeaderProps {
   role?: 'user' | 'agent';
-  /** Defaults: "You" / "Analyst". */
+  /** Defaults: "You" / "Agent". */
   name?: string;
   /** User avatar initials. */
   initials?: string;
@@ -10,7 +10,7 @@ export interface MessageHeaderProps {
 export function MessageHeader({
   role = 'agent',
   name,
-  initials = 'MR',
+  initials = 'Y',
   time,
 }: MessageHeaderProps) {
   const isAgent = role === 'agent';
@@ -24,7 +24,7 @@ export function MessageHeader({
         </span>
       )}
       <span className="text-fg-2 font-semibold text-[12.5px]">
-        {name || (isAgent ? 'Analyst' : 'You')}
+        {name || (isAgent ? 'Agent' : 'You')}
       </span>
       {time && <span className="tabular-nums">{time}</span>}
     </div>

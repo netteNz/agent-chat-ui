@@ -1,0 +1,77 @@
+import { Button } from '../core/Button.tsx';
+import { Icon } from '../core/Icon.tsx';
+import { formatValue } from './formatValue.ts';
+
+export interface ApprovalRequestProps {
+  name: string;
+  server?: string;
+  args?: unknown;
+  /** 'unknown': reloaded from history with no recorded decision. */
+  state: 'pending' | 'approved' | 'denied' | 'unknown';
+  onResolve: (approve: boolean) => void;
+}
+
+/** MCP tool approval: the agent wants to call a tool and waits for an explicit decision. */
+export function ApprovalRequest({ name, server, args, state, onResolve }: ApprovalRequestProps) {
+  const pending = state === 'pending';
+  return (
+    <div
+      role="group"
+      aria-label={`Approval for ${name}`}
+      className="border border-border rounded-lg bg-surface-raised px-3 py-[10px] flex flex-col gap-2"
+    >
+      <div className="flex items-center gap-2 text-[13px] text-fg-2">
+        <Icon name="wrench" size={14} color="var(--accent)" />
+        <span>
+          {pending
+            ? 'Approval needed to run'
+            : state === 'approved'
+              ? 'Approved'
+              : state === 'denied'
+                ? 'Denied'
+                : 'Approval requested for'}
+        </span>
+        <span className="font-mono text-[12.5px] text-fg-1">{name}</span>
+        {server && <span className="text-text-muted">on {server}</span>}
+      </div>
+      {formatValue(args) && (
+        <pre className="m-0 px-3 py-2 bg-surface-code border border-rule rounded-md font-mono text-[12px] leading-[1.6] text-fg-3 whitespace-pre-wrap max-h-[160px] overflow-auto">
+          {formatValue(args)}
+        </pre>
+      )}
+      {pending && (
+        <div className="flex gap-2">
+          <Button variant="primary" size="sm" icon="check" onClick={() => onResolve(true)}>
+            Approve
+          </Button>
+          <Button variant="secondary" size="sm" icon="x" onClick={() => onResolve(false)}>
+            Deny
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ConsentRequest({ url, server }: { url: string; server?: string }) {
+  // Only http(s) links; the consent URL comes from the upstream service.
+  const safe = /^https?:\/\//i.test(url);
+  return (
+    <div className="border border-border rounded-lg bg-surface-raised px-3 py-[10px] flex items-center gap-3 text-[13px] text-fg-2">
+      <Icon name="shield-alert" size={14} color="var(--accent)" />
+      <span className="flex-1 min-w-0">
+        {server ? `${server} needs your authorization.` : 'A tool needs your authorization.'}
+      </span>
+      {safe && (
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 text-accent-text underline underline-offset-2"
+        >
+          Authorize <Icon name="external-link" size={12} />
+        </a>
+      )}
+    </div>
+  );
+}

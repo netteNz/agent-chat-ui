@@ -1,96 +1,98 @@
 # `agent-chat-ui`
 
-React 19 + TypeScript + Vite + Tailwind CSS v4 implementation of the **Agent Chat Design System** and its 3-layout interactive product shell (`chat-first`, `artifact-first`, `focus`).
+React 19 + TypeScript + Vite + Tailwind CSS v4 chat UI with a 3-layout product shell (`chat-first`, `artifact-first`, `focus`), driven by a local **FastAPI** backend that talks to a **Microsoft Foundry agent** (Responses API, new agents API only).
 
-## Stack & Key Technical Decisions
+> None of the Foundry integration has been exercised against a live endpoint. The backend and frontend test suites use fakes only. Treat the first real run as a smoke test.
 
-- **Framework:** React 19, TypeScript (strict), Vite 7
-- **Styling:** Tailwind CSS v4 (`@tailwindcss/vite`) wired directly to the design system's CSS custom properties via `@theme inline` in `src/tokens/index.css`. Base resets live under `@layer base`. All JS hover handlers from the reference JSX were replaced with native CSS `:hover`, `:focus-within`, and `:focus-visible`.
-- **Zero External CDNs:**
-  - Fonts bundled locally via `@fontsource/archivo` (weights 400–800) and `@fontsource/jetbrains-mono` (weights 400–500).
-  - Icons bundled via an explicit kebab-case registry over `lucide-react` in `src/components/core/Icon.tsx` (tree-shaken, preserving legacy aliases such as `chart-column`, `ellipsis`, `loader-circle`, and `square-pen`).
-- **Design Fidelity:** Warm near-black surfaces (`#0d0c0c` rail, `#121110` app/thread, `#161514` panes, `#1a1918` raised/composer, `#1c1a19` messages/popovers, `#0f0e0e` code), `2px` `--rule-strong` pane dividers with aligned `52px` pane headers, mono `#ec3013` accent (`#ff9783` for small red text and negative deltas), gap-on-rule cell grids, and functional-only motion (`ds-spin`, `ds-blink`, `150ms` chevron rotation).
+## Architecture
 
-## Architecture & Data Flow
-
-```mermaid
-flowchart LR
-  UI["Composer / FollowUps / Starters"] --> Hook["useAgentChat (state, queue, ResizeObserver)"]
-  Hook -->|"runTurn({ prompt, context, signal })"| Runtime["AgentRuntime interface"]
-  Runtime --> Mock["mockRuntime (async generator)"]
-  Mock -->|"AgentStreamEvent stream"| Hook
-  Hook --> Thread["ThreadPane"]
-  Hook --> History["HistoryPane"]
-  Hook --> Inspector["InspectorPane (Artifact / Trace / Files)"]
-  Thread -->|"openArtifact / openInTrace"| Inspector
-  Inspector -->|"addChip"| Thread
+```
+Browser (React)                      FastAPI (api/, 127.0.0.1:8787)                Foundry
+useAgentChat
+  POST /api/conversations/{c}/turns ─▶ RunManager.start() ── asyncio task ──▶ responses.create(stream)
+       ◀── {runId}                        │ normalize(): Responses event → UiEvent{seq,at,…}
+  GET  /api/runs/{id}/events (SSE) ◀──────┤ append to the run's event log
+       Last-Event-ID resume; closes ~40 s, `retry: 1000`, heartbeat every 10 s
+  GET  /api/runs/{id}/events?after=N  (JSON polling fallback, same log)
+  POST /api/runs/{id}/cancel | /approvals
+  GET  /api/conversations, /conversations/{c}/items, /conversations/{c}/active-run, /agent
+  POST /api/files (multipart, ≤ 50 MB)
 ```
 
-### Runtime Adapter Boundary (`src/features/agent-chat/runtime/`)
+- **Runs are detached from HTTP.** A run keeps executing in the backend and writes an append-only log with a monotonic `seq`. Readers resume by `seq` (`Last-Event-ID` or `?after=`), so dropped connections and page reloads lose nothing. Finished runs stay replayable for 15 minutes. One active run per conversation (second turn → `409`; the UI queues client-side).
+- **Function-tool loop.** Function calls requested by the agent are run by the backend (`api/app/tools/registry.py`, empty to start), with a 60 s timeout each and at most 8 rounds; all outputs go back in one continuation call.
+- **MCP approvals.** `mcp_approval_request` becomes an `approval_required` event; the run waits (status `awaiting_approval`) until `POST …/approvals`.
+- **Transport (`runtime/transport.ts`).** `EventSource` first. Because browsers never expose SSE comments, the server also sends a named `heartbeat` event; more than 15 s without any event/heartbeat counts as a stalled window. Two consecutive failed/stalled windows (an error with no intervening `open`, e.g. a 503) switch to polling (1 s, backing off to 4 s). Events are de-duplicated by `seq`. A normal server-side window close is *not* a failure.
+- **Contract.** `api/app/events.py` (Pydantic) is the source of truth; `src/features/agent-chat/runtime/events.ts` mirrors it. `api/tests/fixtures/ui_events.json` is validated by both sides.
+- **Markdown.** Agent replies render through `react-markdown` + `remark-gfm` with no raw-HTML support (no `rehype-raw`); external links open with `rel="noopener noreferrer"` and show their host; only `obsidian://open?vault=…&file=…` is additionally allowed (vault citations).
+- **Vault tools (optional).** Set `VAULT_PATH` and `VAULT_INCLUDE` (allow-list globs) in `api/.env` to register read-only `vault_search/read/links/list/recent` function tools; notes outside the allow-list, `VAULT_EXCLUDE`, `.obsidian/`, `.trash/` and `*.excalidraw.md` are never indexed. To expose them to the agent, run `cd api && uv run python -m scripts.publish_agent` (dry-run diff) and then `--apply`.
+- **Security posture.** The API binds to `127.0.0.1`, has no auth of its own and acts as *your* Azure identity. CORS is an allow-list (`CORS_ORIGINS`, default `http://localhost:5173`). Local hardening: a `Host` allow-list (`127.0.0.1`, `localhost`, plus `ALLOWED_HOSTS`) blocks DNS rebinding; every non-GET `/api` request must carry `X-Agent-Client: web` and, if it has an `Origin`, one listed in `CORS_ORIGINS` (CSRF); the credential is explicit (`AZURE_CREDENTIAL=cli|managed_identity`, never the `DefaultAzureCredential` chain); run errors reach the UI as a generic message plus an error id (details only in the server log). Before any hosted deployment put authentication in front (e.g. Static Web Apps / Entra) and restrict CORS to that origin. Uploaded files and conversations are project-wide resources in Foundry (fine for one user).
+- **Hosting shape.** `staticwebapp.config.json` provides SPA fallback. SWA's `/api` proxy cuts requests at 45 s, so set `VITE_API_BASE_URL` to the backend host to stream directly (CORS allow-list must then include the SWA origin). The production CSP in `staticwebapp.config.json` has `connect-src 'self'`: when the API is cross-origin, add that origin (the `VITE_API_BASE_URL` origin) to `connect-src`.
 
-UI state is decoupled from execution via `AgentRuntime` (`adapter.ts`):
+## Setup
 
-```ts
-export interface AgentRuntime {
-  runTurn(input: RunTurnInput): AsyncIterable<AgentStreamEvent>;
-}
+Prerequisites: Node 20+, Python 3.13, [uv](https://docs.astral.sh/uv/), Azure CLI.
+
+```bash
+npm install
+cd api && uv sync && cp .env.example .env   # then edit .env (git-ignored)
+az login                                     # AzureCliCredential (AZURE_CREDENTIAL=cli, the default) uses this
 ```
 
-Events follow a discriminated union: `thinking_delta`, `thinking_done`, `tool_start`, `tool_done` (optional `artifactVersion`), `block_start`, `block_update`, and `done`. `AgentChat` accepts an optional `runtime` prop, so replacing `defaultMockRuntime` (`mockRuntime.ts`) with an SSE or WebSocket client requires implementing `AgentRuntime` with no UI changes.
-
-## What Was Implemented
-
-### 1. Design Tokens (`src/tokens/`)
-- `colors.css` — ink ramp, foreground ramp, mono red accent, data-viz colors, semantic surfaces, rules/borders, text roles.
-- `typography.css` — Archivo + JetBrains Mono stacks and type scale variables.
-- `spacing.css` — spacing scale, corner radii (`--radius-xs` through `--radius-2xl`), popover shadow, layout widths, motion timings.
-- `base.css` — `ds-spin` / `ds-blink` keyframes, dark scrollbars, focus-visible ring, selection highlight.
-- `index.css` — `@fontsource` imports, token imports, Tailwind v4 `@theme inline` bridge.
-
-### 2. Component Library (`src/components/`, barrel-exported via `src/components/index.ts`)
-
-| Group | Components | Notes |
-| --- | --- | --- |
-| **Core** (`core/`) | `Icon`, `Button`, `IconButton`, `Tag`, `Chip`, `SegmentedControl`, `Tabs`, `SearchInput` | Matches original `.d.ts` prop contracts; `Tabs` uses `-mb-[2px]` to seat its `2px` red active indicator flush on `PaneHeader`'s bottom rule. |
-| **Chat** (`chat/`) | `MessageHeader`, `UserMessage`, `ThinkingBlock`, `ToolCallGroup`, `ArtifactCard`, `FollowUps`, `CommandMenu`, `Composer` | `ThinkingBlock` and `ToolCallGroup` support both controlled and uncontrolled open states; `Composer` auto-grows to `200px`, manages context chips, queued messages (`Run now` when idle, `Remove`), `Stop`, and floating `CommandMenu`. |
-| **Data** (`data/`) | `KpiGrid`, `DataTable`, `BarChart` | `KpiGrid` uses `1px` gap-on-rule framing; `DataTable` supports `plain` (optional `totalRow` + `−` negative delta coloring) and `grid` (mono sticky-header SQL result box); `BarChart` supports multi-series comparison and single-series per-bar highlight overrides. |
-| **Panes** (`panes/`) | `PaneHeader` (+ `Breadcrumb`), `ConversationItem` (+ `SectionLabel`), `TraceSpan`, `FileRow` | `TraceSpan` supports controlled expansion for cross-pane trace jumping and renders proportional waterfall bars (`model` vs `tool`). |
-
-### 3. Interactive 3-Layout App (`src/features/agent-chat/`)
-- **Layouts (`AgentChat.tsx`):** 4-column CSS grid supporting `chat-first` (`56px | 264px | 1fr | 480px`), `artifact-first` (`56px | collapsed | 440px | 1fr`), and `focus` (`56px | 264px | 1fr (max 780px centered) | 560px on demand`). Synced with `?layout=` query param and switchable live from the thread header.
-- **Responsive Collapse (`useAgentChat.ts`):** `ResizeObserver` on the shell root auto-collapses History below `1200px` and Inspector below `1000px`, while preserving explicit manual toggles (`histUserOverride` / `inspUserOverride`).
-- **Thread & Streaming (`ThreadPane.tsx`, `useAgentChat.ts`):**
-  - Seeded Northwind Finance thread (`EMEA Q3 revenue review`) + `New analysis` empty state (`⌘ N`) with 4 starter cards.
-  - Streaming turn lifecycle: live thinking words -> sequential tool calls -> streaming rich-text blocks with blinking red caret.
-  - `Stop` aborts via `AbortController` + monotonic run ID, marks in-flight tools `cancelled`, shows `Stopped by you · Retry`, and does not auto-drain the queue. Natural completion drains the next queued message automatically.
-  - `/` slash commands (`/chart`, `/sql`, `/dashboard`, `/report`, `/explain`) and `@` source mentions with `ArrowUp`/`ArrowDown`/`Enter`/`Escape` keyboard navigation.
-  - Message actions: Copy (clipboard + 1.4s check feedback), thumbs-up/down toggles, Regenerate, clickable `FollowUps`.
-- **Inspector (`InspectorPane.tsx`):**
-  - **Artifact tab:** `Dashboard` (`KpiGrid`, Revenue by segment `BarChart`, Weekly bookings `BarChart`, conditional v3 `Slipped renewals` table unlocked by drill-down runs, `Largest movers` table), `Report` (CFO memo), and `Data` (mono `DataTable` grid + SQL query), plus fullscreen expand and Publish toggle.
-  - **Trace tab:** Run summary (`run_4f2a91`), 4-tile stats grid, `0s`–`11.8s` axis, and 6 expandable `TraceSpan` waterfall rows linked from `ToolCallGroup`'s `Open in trace`.
-  - **Files tab:** Live filter `SearchInput`, expandable warehouse schemas (`finance`, `growth`, `ops`), Uploaded and Knowledge lists with add-to-context buttons synced to composer chips.
+`api/.env` needs `FOUNDRY_PROJECT_ENDPOINT` (your project endpoint) and `FOUNDRY_AGENT_NAME`; `FOUNDRY_AGENT_VERSION` is optional. Your identity needs the **Foundry Agent Consumer** role (least privilege) on the Foundry project. No keys or connection strings are used.
 
 ## Commands
 
-Run from `agent-chat-ui/` (or with `npm --prefix agent-chat-ui`):
+Run from `agent-chat-ui/`:
 
 ```bash
-npm run dev        # Start Vite dev server (http://localhost:5173)
-npm run typecheck  # Strict TypeScript check (tsc --noEmit)
-npm run lint       # ESLint check
-npm test           # Run Vitest + Testing Library suite (16 tests)
-npm run build      # Typecheck + production bundle into dist/
+npm run dev          # Vite (5173) + API (8787) together
+npm run dev:web      # Vite only (proxies /api -> 127.0.0.1:8787)
+npm run dev:api      # uvicorn app.main:create_app --factory --reload
+npm run typecheck && npm run lint && npm test && npm run build
+npm run test:api     # pytest (fakes only; no network or Azure credentials)
+npm run lint:api     # ruff check + ruff format --check + pyright
 ```
 
-URL query parameters for launching directly into a layout:
-- `http://localhost:5173/?layout=chat-first`
-- `http://localhost:5173/?layout=artifact-first`
-- `http://localhost:5173/?layout=focus`
+Dev flag `DISABLE_SSE=1` (in `api/.env`) makes the SSE route return 503 so you can watch the client fall back to polling.
 
-## Test Coverage (`src/__tests__/`)
-- `components.test.tsx` (7 tests): Core controls, `ThinkingBlock` auto-collapse, `ToolCallGroup` expansion + trace callback, `DataTable` negative delta / total row, `KpiGrid`, `BarChart`, `TraceSpan`, `FileRow`, and `Composer` queue/stop states.
-- `agentChat.test.tsx` (9 tests): Layout switching + `?layout=` sync, `ResizeObserver` responsive collapse & manual override, `Open in trace` cross-pane span expansion, streaming drill-down upgrading Dashboard to v3, `Stop`/Retry/queueing/auto-drain, `/` & `@` keyboard navigation + Files add-to-context, Artifact view switching, Copy/feedback/`⌘ N`.
+Launch into a layout with `?layout=chat-first|artifact-first|focus`.
 
-## Current Limitations & Stubs
-- **Static chrome controls:** Workspace switcher (`Northwind Finance`), data-source picker (`analytics_prod`), `Share`, `Download`, `Settings`, `Account`, and `More` match the design kit visually without backend/modal handlers wired.
-- **Mock runtime & ephemeral state:** `mockRuntime` replays two scripted scenarios (`drill` and `report` based on prompt keywords), and conversation state is in-memory only (resets on page reload).
+## Verify (supply chain, report-only)
+
+```bash
+npm audit --omit=dev
+cd api && uvx pip-audit
+```
+
+## Layout
+
+```
+api/                     FastAPI app (uv project): config, events, normalize, runs, sse, foundry (SDK behind a protocol), routes/, tools/, tests/
+src/features/agent-chat/
+  runtime/               api.ts (REST), transport.ts (SSE→polling), events.ts (contract), mapItems.ts, adapter.ts (AgentRuntime)
+  state/                 useAgentChat.ts (hook), reducer.ts (UiEvent → turn)
+  ThreadPane / InspectorPane / HistoryPane / NavRail
+src/components/          design-system components (core, chat incl. Markdown/ApprovalRequest, data, panes)
+src/tokens/              design tokens + Tailwind v4 `@theme inline` bridge
+```
+
+Inspector: **Artifact** (an answer's markdown with Copy, Download `.md`, citations), **Trace** (spans timed from server-stamped timestamps plus token usage), **Files** (uploads for this conversation; upload by button, paperclip or drag-and-drop; `@` mentions them in the composer).
+
+## Design system notes
+
+- Tailwind v4 via `@tailwindcss/vite`, wired to the CSS custom properties in `src/tokens/index.css` (`@theme inline`). Fonts are bundled (`@fontsource/archivo`, `@fontsource/jetbrains-mono`); icons come from an explicit `lucide-react` registry in `src/components/core/Icon.tsx`. No CDNs.
+- Warm near-black surfaces, `2px` `--rule-strong` pane dividers, mono `#ec3013` accent, gap-on-rule cell grids, functional-only motion.
+
+## Tests
+
+- Frontend (`src/__tests__/`): `agentChat.test.tsx` (layout, collapse, history, streaming, tools, approvals, errors/Retry, Stop, per-conversation queue, markdown safety, uploads) against a test-only fake runtime (`fakeRuntime.ts`); `transport.test.ts` (resume, polling switch, de-dup, stall); `reducer.test.ts`; `contract.test.ts`; `components.test.tsx`.
+- Backend (`api/tests/`): normalizer fixtures, run manager (function loop, round cap, approvals, cancel, 409, eviction), SSE framing/resume/heartbeat, ASGI route tests.
+
+## Known limitations / follow-ups
+
+- Run log is in memory (one backend instance); scaling out needs a shared store such as Redis Streams.
+- No per-user ownership of conversations/files; single-user only.
+- Conversation listing uses `GET /conversations?agent_name=…` through the OpenAI client's generic request (the SDK has no `conversations.list`); verify against your project.
+- Structured artifacts (a `render_artifact` function tool feeding charts/tables) are not implemented.
+- Deployment (hosting, identity, RBAC) is a separate step.

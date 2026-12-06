@@ -12,7 +12,9 @@ export interface ToolCall {
   /** Result summary: "6 rows · 48.2 MB". */
   summary?: string;
   duration?: string;
-  status?: 'running' | 'done' | 'cancelled';
+  status?: 'running' | 'done' | 'failed' | 'cancelled';
+  /** Error text when status is 'failed'. */
+  error?: string;
   input?: string;
   output?: string;
 }
@@ -77,7 +79,9 @@ function Row({
       ? 'Running…'
       : st === 'cancelled'
         ? 'Cancelled'
-        : [call.summary, call.duration].filter(Boolean).join(' · ');
+        : st === 'failed'
+          ? 'Failed'
+          : [call.summary, call.duration].filter(Boolean).join(' · ');
 
   return (
     <div className={['relative', first ? 'border-t-0' : 'border-t border-rule'].join(' ')}>
@@ -94,6 +98,8 @@ function Row({
           <Icon name="loader-circle" size={14} spin color="var(--accent)" />
         ) : st === 'cancelled' ? (
           <Icon name="x" size={14} color="var(--accent-text)" />
+        ) : st === 'failed' ? (
+          <Icon name="triangle-alert" size={14} color="var(--accent-text)" />
         ) : (
           <span
             className={[
@@ -127,6 +133,7 @@ function Row({
       <Collapse open={open}>
         <div className="pt-1 pr-[10px] pb-3 pl-[34px] flex flex-col gap-[10px] bg-surface-raised">
           {call.input && <CodeBox title="Input">{call.input}</CodeBox>}
+          {call.error && <CodeBox title="Error">{call.error}</CodeBox>}
           {call.output && <CodeBox title="Output">{call.output}</CodeBox>}
           {onOpenTrace && (
             <Button

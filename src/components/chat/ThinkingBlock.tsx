@@ -65,7 +65,7 @@ export function ThinkingBlock({
         />
       </button>
       <Collapse open={isOpen}>
-        <div className="mt-2 py-[2px] pl-[14px] border-l border-border text-[13.5px] leading-[1.6] text-text-muted whitespace-pre-wrap [text-wrap:pretty]">
+        <div className="mt-2 py-[2px] pl-[14px] border-l border-border text-[13.5px] leading-[1.6] text-text-muted [text-wrap:pretty]">
           {children}
         </div>
       </Collapse>

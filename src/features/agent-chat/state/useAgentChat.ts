@@ -1,40 +1,41 @@
 import React from 'react';
 import type { ContextRef } from '../../../components/chat/UserMessage.tsx';
 import type { CommandItem } from '../../../components/chat/CommandMenu.tsx';
+import type { AgentInfo, ConversationSummary } from '../runtime/api.ts';
+import { createHttpRuntime, type AgentRuntime } from '../runtime/adapter.ts';
 import type {
   AgentTurn,
-  ArtifactView,
-  ConversationItemData,
+  AttachedFile,
   ConversationSection,
   InspectorTab,
   LayoutMode,
   QueueItem,
   Turn,
 } from '../types.ts';
-import type { AgentRuntime } from '../runtime/adapter.ts';
-import { defaultMockRuntime } from '../runtime/mockRuntime.ts';
-import {
-  CONVERSATION_SECTIONS,
-  SLASH_COMMANDS,
-  SOURCES,
-  createSeedTurns,
-} from '../runtime/seedData.ts';
+import { isActive } from '../types.ts';
+import { applyEvent, newAgentTurn } from './reducer.ts';
 
 const VALID_LAYOUTS: readonly LayoutMode[] = ['chat-first', 'artifact-first', 'focus'];
 
-const KIND_ICON: Record<ContextRef['kind'], string> = {
-  table: 'table',
-  file: 'file-spreadsheet',
-  doc: 'file-text',
-  source: 'database',
-};
+/**
+ * Fail a turn client-side (lost stream, start error). Goes through the reducer's own `done`
+ * path so live reasoning stops and running tools are closed exactly as a server-side failure
+ * would close them; otherwise spinners and trace durations would run on forever.
+ */
+function closeFailed(t: AgentTurn, message: string): AgentTurn {
+  const closed = applyEvent(t, { type: 'done', status: 'failed', reason: message, seq: 0, at: Date.now() / 1000 });
+  return { ...closed, error: { message, retryable: true } };
+}
+/** Thread key for a conversation that doesn't exist server-side yet. */
+const NEW_KEY = '__new__';
+
+let defaultRuntime: AgentRuntime | undefined;
+const getDefaultRuntime = () => (defaultRuntime ??= createHttpRuntime());
 
 function readLayoutFromLocation(): LayoutMode {
   if (typeof window === 'undefined') return 'chat-first';
   const param = new URLSearchParams(window.location.search).get('layout');
-  if (param && (VALID_LAYOUTS as readonly string[]).includes(param)) {
-    return param as LayoutMode;
-  }
+  if (param && (VALID_LAYOUTS as readonly string[]).includes(param)) return param as LayoutMode;
   return 'chat-first';
 }
 
@@ -43,29 +44,16 @@ function formatNow(): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-function serializeTurnText(turn: AgentTurn): string {
-  return turn.blocks
-    .map((block) => {
-      if (block.type === 'p') return block.parts.map((p) => p.text).join('');
-      if (block.type === 'h') return block.text;
-      if (block.type === 'ul') {
-        return block.items
-          .map((item) => `• ${item.map((p) => p.text).join('')}`)
-          .join('\n');
-      }
-      if (block.type === 'table') {
-        const header = block.columns.map((c) => c.label).join(' | ');
-        const rows = block.rows
-          .map((r) => block.columns.map((c) => r[c.key] ?? '').join(' | '))
-          .join('\n');
-        return `${header}\n${rows}`;
-      }
-      return `${block.title} (${block.kind})`;
-    })
-    .join('\n\n');
+const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+function sectionFor(createdAt: number | null | undefined, now = new Date()): string {
+  if (!createdAt) return 'Recent';
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diff = Math.round((day(now) - day(new Date(createdAt * 1000))) / 86_400_000);
+  return diff <= 0 ? 'Today' : diff === 1 ? 'Yesterday' : 'Earlier';
 }
 
-export type PopoverMode = 'slash' | 'mention' | null;
+export type PopoverMode = 'mention' | null;
 
 export interface PopoverMenuItem extends CommandItem {
   onSelect: () => void;
@@ -78,7 +66,7 @@ export interface UseAgentChatOptions {
 
 export function useAgentChat({
   layout: controlledLayout,
-  runtime = defaultMockRuntime,
+  runtime = getDefaultRuntime(),
 }: UseAgentChatOptions = {}) {
   const [layout, setLayoutState] = React.useState<LayoutMode>(
     () => controlledLayout ?? readLayoutFromLocation(),
@@ -86,41 +74,42 @@ export function useAgentChat({
 
   // Explicit user toggle flags (histUser / inspUser) override automatic ResizeObserver
   // collapse below 1200px / 1000px so manually opening a drawer on a narrow viewport sticks.
-  const [histOpen, setHistOpenState] = React.useState<boolean>(
-    () => layout !== 'artifact-first',
-  );
-  const [inspOpen, setInspOpenState] = React.useState<boolean>(
-    () => layout !== 'focus',
-  );
+  const [histOpen, setHistOpenState] = React.useState<boolean>(() => layout !== 'artifact-first');
+  const [inspOpen, setInspOpenState] = React.useState<boolean>(() => layout !== 'focus');
   const [histUserOverride, setHistUserOverride] = React.useState<boolean>(false);
   const [inspUserOverride, setInspUserOverride] = React.useState<boolean>(false);
   const [rootWidth, setRootWidth] = React.useState<number>(0);
   const [inspFullscreen, setInspFullscreen] = React.useState<boolean>(false);
 
   const [tab, setTab] = React.useState<InspectorTab>('artifact');
-  const [artifactView, setArtifactView] = React.useState<ArtifactView>('dash');
-  const [dashVersion, setDashVersion] = React.useState<number>(2);
-  const [published, setPublished] = React.useState<boolean>(false);
+  const [artifactTurnId, setArtifactTurnId] = React.useState<string | null>(null);
+  const [traceTurnId, setTraceTurnId] = React.useState<string | null>(null);
 
-  const [activeConvId, setActiveConvId] = React.useState<string>('c1');
-  const [customConvs, setCustomConvs] = React.useState<ConversationItemData[]>([]);
-  const [threads, setThreads] = React.useState<Record<string, Turn[]>>(() => ({
-    c1: createSeedTurns(),
-  }));
-
-  const [running, setRunning] = React.useState<boolean>(false);
-  const [runConvId, setRunConvId] = React.useState<string | null>(null);
+  // ---- backend data -------------------------------------------------------
+  const [agent, setAgent] = React.useState<AgentInfo | null>(null);
+  const [agentError, setAgentError] = React.useState<string | null>(null);
+  const [conversations, setConversations] = React.useState<ConversationSummary[]>([]);
+  const [convError, setConvError] = React.useState<string | null>(null);
+  const [activeConvId, setActiveConvId] = React.useState<string | null>(null);
+  const [threads, setThreads] = React.useState<Record<string, Turn[]>>({});
+  const [threadLoading, setThreadLoading] = React.useState<boolean>(false);
+  const [threadError, setThreadError] = React.useState<string | null>(null);
+  // Conversations with a live run -> {turnId, runId (null until the POST returns)}.
+  const [activeRuns, setActiveRuns] = React.useState<
+    Record<string, { turnId: string; runId: string | null }>
+  >({});
 
   const [draft, setDraft] = React.useState<string>('');
-  const [chips, setChips] = React.useState<ContextRef[]>([]);
+  const [attachments, setAttachments] = React.useState<AttachedFile[]>([]);
+  // Uploaded but not yet sent: stays @-mentionable after its chip is removed.
+  const [staged, setStaged] = React.useState<AttachedFile[]>([]);
+  const [uploading, setUploading] = React.useState<number>(0);
+  const [uploadError, setUploadError] = React.useState<string | null>(null);
   const [queue, setQueue] = React.useState<QueueItem[]>([]);
   const [popMode, setPopMode] = React.useState<PopoverMode>(null);
   const [activeMenuIndex, setActiveMenuIndex] = React.useState<number>(0);
 
   const [openKeys, setOpenKeys] = React.useState<Record<string, boolean>>({});
-  const [openSchemas, setOpenSchemas] = React.useState<Record<string, boolean>>({
-    finance: true,
-  });
   const [convSearch, setConvSearch] = React.useState<string>('');
   const [fileSearch, setFileSearch] = React.useState<string>('');
   const [copiedTurnId, setCopiedTurnId] = React.useState<string | null>(null);
@@ -129,22 +118,25 @@ export function useAgentChat({
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
   const taRef = React.useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = React.useRef<HTMLInputElement | null>(null);
 
-  const abortRef = React.useRef<AbortController | null>(null);
-  const runIdRef = React.useRef<number>(0);
-  const runningRef = React.useRef<boolean>(false);
+  const subsRef = React.useRef<Map<string, { close: () => void }>>(new Map());
+  const cancelledRef = React.useRef<Set<string>>(new Set());
+  const loadedRef = React.useRef<Set<string>>(new Set());
   const queueRef = React.useRef<QueueItem[]>([]);
-  const threadsRef = React.useRef<Record<string, Turn[]>>(threads);
-  const activeConvRef = React.useRef<string>(activeConvId);
-  const runConvRef = React.useRef<string | null>(runConvId);
+  const activeConvRef = React.useRef<string | null>(activeConvId);
+  const activeRunsRef = React.useRef(activeRuns);
   const copyTimerRef = React.useRef<number | null>(null);
-  const queueTimerRef = React.useRef<number | null>(null);
+  const queueTimersRef = React.useRef<Set<number>>(new Set());
+  const mountedRef = React.useRef(true);
 
-  runningRef.current = running;
   queueRef.current = queue;
-  threadsRef.current = threads;
   activeConvRef.current = activeConvId;
-  runConvRef.current = runConvId;
+  activeRunsRef.current = activeRuns;
+
+  const turnsKey = activeConvId ?? NEW_KEY;
+  const turns: Turn[] = React.useMemo(() => threads[turnsKey] ?? [], [threads, turnsKey]);
+  const running = Boolean(activeRuns[turnsKey]);
 
   // Sync external layout prop if provided
   React.useEffect(() => {
@@ -179,9 +171,7 @@ export function useAgentChat({
 
     const measure = () => {
       const w = Math.round(el.getBoundingClientRect().width);
-      if (w > 0) {
-        setRootWidth((prev) => (prev === w ? prev : w));
-      }
+      if (w > 0) setRootWidth((prev) => (prev === w ? prev : w));
     };
 
     const observer = new ResizeObserver((entries) => {
@@ -202,297 +192,322 @@ export function useAgentChat({
   // Auto-scroll thread during active streaming updates
   React.useEffect(() => {
     const el = scrollRef.current;
-    if (el && running) {
-      el.scrollTop = el.scrollHeight;
-    }
+    if (el && running) el.scrollTop = el.scrollHeight;
   }, [threads, running]);
 
-  const cleanupOnUnmount = React.useCallback(() => {
-    runIdRef.current++;
-    abortRef.current?.abort();
-    if (copyTimerRef.current != null) window.clearTimeout(copyTimerRef.current);
-    if (queueTimerRef.current != null) window.clearTimeout(queueTimerRef.current);
+  // Close every live subscription & timer on unmount (runs keep going server-side).
+  React.useEffect(() => {
+    mountedRef.current = true;
+    const subs = subsRef.current;
+    const timers = queueTimersRef.current;
+    return () => {
+      mountedRef.current = false;
+      subs.forEach((s) => s.close());
+      subs.clear();
+      timers.forEach((t) => window.clearTimeout(t));
+      if (copyTimerRef.current != null) window.clearTimeout(copyTimerRef.current);
+    };
   }, []);
 
-  // Abort any in-flight stream & clear pending timers on unmount
-  React.useEffect(() => {
-    return () => {
-      cleanupOnUnmount();
-    };
-  }, [cleanupOnUnmount]);
+  // ---- bootstrap: agent info + conversation list ---------------------------
+  const refreshConversations = React.useCallback(async () => {
+    try {
+      const list = await runtime.listConversations();
+      if (mountedRef.current) {
+        setConversations(list);
+        setConvError(null);
+      }
+    } catch (e) {
+      if (mountedRef.current) setConvError(errMsg(e));
+    }
+  }, [runtime]);
 
-  const effectiveHistOpen =
-    histOpen && (rootWidth === 0 || rootWidth >= 1200 || histUserOverride);
-  const effectiveInspOpen =
-    inspOpen && (rootWidth === 0 || rootWidth >= 1000 || inspUserOverride);
+  React.useEffect(() => {
+    let live = true;
+    runtime
+      .getAgent()
+      .then((a) => live && setAgent(a))
+      .catch((e) => live && setAgentError(errMsg(e)));
+    void refreshConversations();
+    return () => {
+      live = false;
+    };
+  }, [runtime, refreshConversations]);
+
+  const effectiveHistOpen = histOpen && (rootWidth === 0 || rootWidth >= 1200 || histUserOverride);
+  const effectiveInspOpen = inspOpen && (rootWidth === 0 || rootWidth >= 1000 || inspUserOverride);
 
   const setHistOpen = React.useCallback((next: boolean) => {
     setHistOpenState(next);
     setHistUserOverride(next);
   }, []);
 
-  const setInspOpen = React.useCallback(
-    (next: boolean, extraTab?: InspectorTab, extraView?: ArtifactView) => {
-      setInspOpenState(next);
-      setInspUserOverride(next);
-      if (!next) setInspFullscreen(false);
-      if (extraTab) setTab(extraTab);
-      if (extraView) setArtifactView(extraView);
-    },
-    [],
-  );
+  const setInspOpen = React.useCallback((next: boolean, extraTab?: InspectorTab) => {
+    setInspOpenState(next);
+    setInspUserOverride(next);
+    if (!next) setInspFullscreen(false);
+    if (extraTab) setTab(extraTab);
+  }, []);
 
   const openInspectorTab = React.useCallback(
     (targetTab: InspectorTab) => {
-      if (effectiveInspOpen && tab === targetTab) {
-        setInspOpen(false);
-      } else {
-        setInspOpen(true, targetTab);
-      }
+      if (effectiveInspOpen && tab === targetTab) setInspOpen(false);
+      else setInspOpen(true, targetTab);
     },
     [effectiveInspOpen, tab, setInspOpen],
   );
 
   const openArtifact = React.useCallback(
-    (view: ArtifactView) => {
-      setInspOpen(true, 'artifact', view);
+    (turnId: string) => {
+      setArtifactTurnId(turnId);
+      setInspOpen(true, 'artifact');
     },
     [setInspOpen],
   );
 
   const viewTrace = React.useCallback(
-    (spanId: string) => {
+    (turnId: string, toolId: string) => {
+      setTraceTurnId(turnId);
       setInspOpen(true, 'trace');
-      setOpenKeys((prev) => ({ ...prev, [`tr:${spanId}`]: true }));
+      setOpenKeys((prev) => ({ ...prev, [`tr:${toolId}`]: true }));
     },
     [setInspOpen],
   );
 
   const toggleOpenKey = React.useCallback((key: string, next?: boolean) => {
-    setOpenKeys((prev) => ({
-      ...prev,
-      [key]: next ?? !prev[key],
-    }));
-  }, []);
-
-  const toggleSchema = React.useCallback((schemaId: string) => {
-    setOpenSchemas((prev) => ({ ...prev, [schemaId]: !prev[schemaId] }));
+    setOpenKeys((prev) => ({ ...prev, [key]: next ?? !prev[key] }));
   }, []);
 
   const focusComposer = React.useCallback(() => {
     window.setTimeout(() => taRef.current?.focus(), 0);
   }, []);
 
-  const addChip = React.useCallback(
-    (kind: ContextRef['kind'], label: string) => {
-      setChips((prev) =>
-        prev.some((c) => c.label === label) ? prev : [...prev, { kind, label }],
-      );
+  // ---- files ----------------------------------------------------------------
+  const conversationFiles: AttachedFile[] = React.useMemo(() => {
+    const seen = new Map<string, AttachedFile>();
+    for (const t of turns) if (t.role === 'user') for (const f of t.files) seen.set(f.id, f);
+    for (const f of staged) seen.set(f.id, f);
+    for (const f of attachments) seen.set(f.id, f);
+    return [...seen.values()];
+  }, [turns, staged, attachments]);
+
+  const chips: ContextRef[] = React.useMemo(
+    () => attachments.map((f) => ({ kind: 'file' as const, label: f.filename })),
+    [attachments],
+  );
+
+  const addAttachment = React.useCallback(
+    (f: AttachedFile) => {
+      setAttachments((prev) => (prev.some((x) => x.id === f.id) ? prev : [...prev, f]));
       focusComposer();
     },
     [focusComposer],
   );
 
   const removeChip = React.useCallback((chip: ContextRef) => {
-    setChips((prev) => prev.filter((c) => c.label !== chip.label));
+    setAttachments((prev) => prev.filter((f) => f.filename !== chip.label));
   }, []);
 
-  const threadKey = React.useMemo(() => {
-    if (threads[activeConvId]) return activeConvId;
-    return activeConvId === 'new' ? null : 'c1';
-  }, [threads, activeConvId]);
-
-  const turns: Turn[] = React.useMemo(
-    () => (threadKey ? (threads[threadKey] ?? []) : []),
-    [threads, threadKey],
+  const uploadFiles = React.useCallback(
+    async (files: File[]) => {
+      for (const file of files) {
+        setUploading((n) => n + 1);
+        setUploadError(null);
+        try {
+          const up = await runtime.uploadFile(file);
+          if (mountedRef.current) {
+            const f = { id: up.id, filename: up.filename };
+            setStaged((prev) => (prev.some((x) => x.id === f.id) ? prev : [...prev, f]));
+            addAttachment(f);
+          }
+        } catch (e) {
+          if (mountedRef.current) setUploadError(`${file.name}: ${errMsg(e)}`);
+        } finally {
+          if (mountedRef.current) setUploading((n) => n - 1);
+        }
+      }
+    },
+    [runtime, addAttachment],
   );
 
-  const startRunRef = React.useRef<(text: string, ctx: ContextRef[]) => void>(() => {});
+  const openFilePicker = React.useCallback(() => fileInputRef.current?.click(), []);
+
+  const handleFileInput = React.useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const files = Array.from(e.target.files ?? []);
+      e.target.value = ''; // allow re-selecting the same file
+      if (files.length) void uploadFiles(files);
+    },
+    [uploadFiles],
+  );
+
+  const handleDrop = React.useCallback(
+    (e: React.DragEvent) => {
+      if (!e.dataTransfer?.files?.length) return;
+      e.preventDefault();
+      void uploadFiles(Array.from(e.dataTransfer.files));
+    },
+    [uploadFiles],
+  );
+
+  // ---- runs -------------------------------------------------------------------
+  /** Turn ids are unique across threads, so updates don't need to know the thread key. */
+  const updateAgentTurn = React.useCallback((turnId: string, fn: (t: AgentTurn) => AgentTurn) => {
+    setThreads((prev) => {
+      for (const [key, list] of Object.entries(prev)) {
+        const i = list.findIndex((t) => t.id === turnId && t.role === 'agent');
+        if (i >= 0) {
+          const next = list.slice();
+          next[i] = fn(list[i] as AgentTurn);
+          return { ...prev, [key]: next };
+        }
+      }
+      return prev;
+    });
+  }, []);
+
+  const clearRun = React.useCallback((turnId: string) => {
+    subsRef.current.delete(turnId);
+    setActiveRuns((prev) => {
+      const next = { ...prev };
+      for (const [k, v] of Object.entries(next)) if (v.turnId === turnId) delete next[k];
+      return next;
+    });
+  }, []);
+
+  const startRunRef = React.useRef<(c: string | null, t: string, f: AttachedFile[]) => void>(
+    () => {},
+  );
+
+  /** Subscribe to a run's event log from `afterSeq` and fold events into the turn. */
+  const attach = React.useCallback(
+    (turnId: string, runId: string, afterSeq: number, convId: string) => {
+      let finalStatus: string | null = null;
+      const sub = runtime.events(runId, afterSeq, {
+        onEvent: (e) => {
+          if (e.type === 'done') finalStatus = e.status;
+          updateAgentTurn(turnId, (t) => applyEvent(t, e));
+        },
+        onEnd: () => {
+          clearRun(turnId);
+          void refreshConversations();
+          // Auto-drain only after a natural completion: a failed/stopped run must not
+          // silently fire queued messages.
+          if (finalStatus !== 'completed' || !mountedRef.current) return;
+          const next = queueRef.current.find((q) => q.convId === convId);
+          if (!next) return;
+          setQueue((prev) => prev.filter((q) => q.id !== next.id));
+          const timer = window.setTimeout(() => {
+            queueTimersRef.current.delete(timer);
+            startRunRef.current(next.convId, next.text, next.files);
+          }, 250);
+          queueTimersRef.current.add(timer);
+        },
+        onError: (err) => {
+          clearRun(turnId);
+          updateAgentTurn(turnId, (t) =>
+            isActive(t) ? closeFailed(t, `Lost the run stream: ${err.message}`) : t,
+          );
+        },
+      });
+      subsRef.current.set(turnId, sub);
+    },
+    [runtime, updateAgentTurn, clearRun, refreshConversations],
+  );
+
+  const failTurn = React.useCallback(
+    (turnId: string, message: string) => {
+      clearRun(turnId);
+      updateAgentTurn(turnId, (t) => closeFailed(t, message));
+    },
+    [clearRun, updateAgentTurn],
+  );
 
   const startRun = React.useCallback(
-    (text: string, ctx: ContextRef[]) => {
-      const currentActive = activeConvRef.current;
-      const existingKey = threadsRef.current[currentActive]
-        ? currentActive
-        : currentActive === 'new'
-          ? null
-          : 'c1';
-      const targetKey = existingKey || `n${Date.now()}`;
-      const isNew = !threadsRef.current[targetKey];
-      const stamp = Date.now();
-      const userTurnId = `u${stamp}`;
-      const agentTurnId = `a${stamp}`;
-
+    (targetConv: string | null, text: string, files: AttachedFile[]) => {
+      const stamp = `${Date.now()}${Math.random().toString(36).slice(2, 6)}`;
+      const turnId = `a${stamp}`;
+      const key0 = targetConv ?? NEW_KEY;
       const userTurn: Turn = {
-        id: userTurnId,
+        id: `u${stamp}`,
         role: 'user',
         time: formatNow(),
         text,
-        context: ctx,
+        files,
+        context: files.map((f) => ({ kind: 'file' as const, label: f.filename })),
       };
-      const agentTurn: AgentTurn = {
-        id: agentTurnId,
-        role: 'agent',
-        time: formatNow(),
-        thinking: { text: '', live: true },
-        tools: [],
-        blocks: [],
-        streaming: true,
-      };
-
-      if (isNew) {
-        setActiveConvId(targetKey);
-        setCustomConvs((prev) => [
-          {
-            id: targetKey,
-            title: text.length > 44 ? `${text.slice(0, 42)}…` : text,
-            meta: 'Finance FY26',
-          },
-          ...prev,
-        ]);
-      }
-
       setThreads((prev) => ({
         ...prev,
-        [targetKey]: [...(prev[targetKey] || []), userTurn, agentTurn],
+        [key0]: [...(prev[key0] ?? []), userTurn, newAgentTurn(turnId, formatNow())],
       }));
-      setRunning(true);
-      setRunConvId(targetKey);
-      runningRef.current = true;
-      runConvRef.current = targetKey;
-
-      // Cancel any previous run and bind a fresh AbortController + monotonic run ID
-      abortRef.current?.abort();
-      const controller = new AbortController();
-      abortRef.current = controller;
-      const runId = ++runIdRef.current;
-
-      const updateAgentTurn = (updater: (turn: AgentTurn) => AgentTurn) => {
-        setThreads((prev) => {
-          const list = prev[targetKey];
-          if (!list) return prev;
-          return {
-            ...prev,
-            [targetKey]: list.map((t) =>
-              t.id === agentTurnId && t.role === 'agent' ? updater(t) : t,
-            ),
-          };
-        });
-      };
+      setActiveRuns((prev) => ({ ...prev, [key0]: { turnId, runId: null } }));
 
       void (async () => {
         try {
-          for await (const event of runtime.runTurn({
-            conversationId: targetKey,
-            prompt: text,
-            context: ctx,
-            signal: controller.signal,
-          })) {
-            if (runIdRef.current !== runId || controller.signal.aborted) return;
-
-            switch (event.type) {
-              case 'thinking_delta':
-                updateAgentTurn((t) => ({
-                  ...t,
-                  thinking: { ...t.thinking, text: event.text },
-                }));
-                break;
-              case 'thinking_done':
-                updateAgentTurn((t) => ({
-                  ...t,
-                  thinking: { ...t.thinking, live: false, duration: event.duration },
-                }));
-                break;
-              case 'tool_start':
-                updateAgentTurn((t) => ({
-                  ...t,
-                  tools: [...t.tools, event.tool],
-                }));
-                break;
-              case 'tool_done':
-                updateAgentTurn((t) => ({
-                  ...t,
-                  tools: t.tools.map((tool) =>
-                    tool.id === event.toolId ? { ...tool, status: 'done' } : tool,
-                  ),
-                }));
-                if (event.artifactVersion != null) {
-                  setDashVersion(event.artifactVersion);
-                }
-                break;
-              case 'block_start':
-                updateAgentTurn((t) => ({
-                  ...t,
-                  blocks: [...t.blocks, event.block],
-                }));
-                break;
-              case 'block_update':
-                updateAgentTurn((t) => ({
-                  ...t,
-                  blocks: t.blocks.map((blk, idx) =>
-                    idx === event.blockIndex ? event.block : blk,
-                  ),
-                }));
-                break;
-              case 'done':
-                updateAgentTurn((t) => ({
-                  ...t,
-                  streaming: false,
-                  done: true,
-                  meta: event.meta,
-                  followups: event.followups,
-                }));
-                break;
-            }
+          let convId = targetConv;
+          if (!convId) {
+            // First message of a new chat: create the conversation (title = first prompt),
+            // then re-key everything that was parked under NEW_KEY.
+            const title = text.length > 60 ? `${text.slice(0, 58)}…` : text;
+            const created = await runtime.createConversation(title);
+            convId = created;
+            loadedRef.current.add(created);
+            setThreads((prev) => {
+              const { [NEW_KEY]: pending, ...rest } = prev;
+              return { ...rest, [created]: [...(rest[created] ?? []), ...(pending ?? [])] };
+            });
+            setActiveRuns((prev) => {
+              const { [NEW_KEY]: pending, ...rest } = prev;
+              return pending ? { ...rest, [created]: pending } : rest;
+            });
+            setQueue((prev) => prev.map((q) => (q.convId === null ? { ...q, convId: created } : q)));
+            setConversations((prev) => [
+              { id: created, title, createdAt: Date.now() / 1000 },
+              ...prev,
+            ]);
+            if (activeConvRef.current === null) setActiveConvId(created);
           }
-
-          if (runIdRef.current !== runId || controller.signal.aborted) return;
-
-          setRunning(false);
-          setRunConvId(null);
-          runningRef.current = false;
-          runConvRef.current = null;
-          abortRef.current = null;
-
-          // Only auto-drain the next queued message when a run completes naturally (not on Stop).
-          const pending = queueRef.current;
-          if (pending.length > 0) {
-            const nextItem = pending[0];
-            if (nextItem) {
-              setQueue((prev) => prev.filter((item) => item.id !== nextItem.id));
-              queueTimerRef.current = window.setTimeout(() => {
-                startRunRef.current(nextItem.text, nextItem.context);
-              }, 250);
-            }
+          const target = convId;
+          const { runId } = await runtime.startTurn(target, text, files);
+          if (!mountedRef.current) return;
+          updateAgentTurn(turnId, (t) => ({ ...t, runId }));
+          if (cancelledRef.current.has(turnId)) {
+            // Stop was pressed before the run existed; cancel it now that we have its id. Don't
+            // register it in activeRuns: stopRun already cleared it, and re-adding it here would
+            // leave the conversation "running" forever with every new message queued.
+            void runtime.cancel(runId).catch(() => {});
+            return;
           }
-        } catch (err) {
-          if (err instanceof DOMException && err.name === 'AbortError') return;
-          if (runIdRef.current !== runId) return;
-          setRunning(false);
-          setRunConvId(null);
-          runningRef.current = false;
-          runConvRef.current = null;
+          setActiveRuns((prev) => ({ ...prev, [target]: { turnId, runId } }));
+          attach(turnId, runId, 0, target);
+        } catch (e) {
+          if (mountedRef.current) failTurn(turnId, errMsg(e));
         }
       })();
     },
-    [runtime],
+    [runtime, attach, failTurn, updateAgentTurn],
   );
-
   startRunRef.current = startRun;
 
   const submitPrompt = React.useCallback(
-    (text: string, ctx: ContextRef[] = []) => {
+    (text: string, files: AttachedFile[] = []) => {
       const trimmed = text.trim();
       if (!trimmed) return;
-      if (runningRef.current) {
-        const nextItem: QueueItem = {
-          id: `q${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          text: trimmed,
-          context: ctx,
-        };
-        setQueue((prev) => [...prev, nextItem]);
+      const target = activeConvRef.current;
+      if (activeRunsRef.current[target ?? NEW_KEY]) {
+        // One run per conversation (the server answers 409 otherwise): hold the message in
+        // the queue, remembering which conversation it belongs to.
+        setQueue((prev) => [
+          ...prev,
+          {
+            id: `q${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            convId: target,
+            text: trimmed,
+            files,
+          },
+        ]);
       } else {
-        startRun(trimmed, ctx);
+        startRun(target, trimmed, files);
       }
     },
     [startRun],
@@ -501,149 +516,146 @@ export function useAgentChat({
   const sendDraft = React.useCallback(() => {
     const trimmed = draft.trim();
     if (!trimmed) return;
-    const currentChips = chips;
+    const files = attachments;
     setDraft('');
-    setChips([]);
+    setAttachments([]);
+    setStaged([]);
     setPopMode(null);
     setActiveMenuIndex(0);
     if (taRef.current) taRef.current.style.height = '';
-    submitPrompt(trimmed, currentChips);
-  }, [draft, chips, submitPrompt]);
+    submitPrompt(trimmed, files);
+  }, [draft, attachments, submitPrompt]);
 
-  const stopRun = React.useCallback(() => {
-    runIdRef.current++;
-    abortRef.current?.abort();
-    abortRef.current = null;
-    if (queueTimerRef.current != null) {
-      window.clearTimeout(queueTimerRef.current);
-      queueTimerRef.current = null;
+  const stopRun = React.useCallback(async () => {
+    const entry = activeRunsRef.current[activeConvRef.current ?? NEW_KEY];
+    if (!entry) return;
+    const { turnId, runId } = entry;
+    cancelledRef.current.add(turnId);
+    subsRef.current.get(turnId)?.close();
+    clearRun(turnId);
+    // Mark cancelled immediately; the server's own `done{cancelled}` would be redundant.
+    updateAgentTurn(turnId, (t) =>
+      applyEvent(t, { type: 'done', status: 'cancelled', seq: 0, at: Date.now() / 1000 }),
+    );
+    if (runId) {
+      try {
+        await runtime.cancel(runId);
+      } catch {
+        /* run may already be finished or evicted */
+      }
     }
+  }, [runtime, clearRun, updateAgentTurn]);
 
-    const activeKey = runConvRef.current;
-    setRunning(false);
-    setRunConvId(null);
-    runningRef.current = false;
-    runConvRef.current = null;
+  const resolveApproval = React.useCallback(
+    async (turnId: string, approvalId: string, approve: boolean) => {
+      const entry = Object.values(activeRunsRef.current).find((r) => r.turnId === turnId);
+      updateAgentTurn(turnId, (t) => {
+        const approvals = t.approvals.map((a) =>
+          a.id === approvalId
+            ? { ...a, state: approve ? ('approved' as const) : ('denied' as const) }
+            : a,
+        );
+        const pending = approvals.some((a) => a.state === 'pending');
+        return {
+          ...t,
+          approvals,
+          status: t.status === 'awaiting_approval' && !pending ? 'streaming' : t.status,
+        };
+      });
+      if (!entry?.runId) return;
+      try {
+        await runtime.approve(entry.runId, approvalId, approve);
+      } catch (e) {
+        // The server is still waiting on this decision: roll the optimistic update back so the
+        // Approve/Deny buttons come back and the user can try again.
+        updateAgentTurn(turnId, (t) => ({
+          ...t,
+          approvals: t.approvals.map((a) => (a.id === approvalId ? { ...a, state: 'pending' as const } : a)),
+          status: t.status === 'streaming' ? 'awaiting_approval' : t.status,
+          error: { message: `Approval didn’t go through: ${errMsg(e)}. Try again.`, retryable: false },
+        }));
+        return;
+      }
+      // Clear a previous failed-attempt message once a retry succeeds.
+      updateAgentTurn(turnId, (t) =>
+        t.error?.message.startsWith('Approval didn’t go through') ? { ...t, error: undefined } : t,
+      );
+    },
+    [runtime, updateAgentTurn],
+  );
 
-    if (!activeKey) return;
-    setThreads((prev) => {
-      const list = prev[activeKey];
-      if (!list) return prev;
-      return {
-        ...prev,
-        [activeKey]: list.map((t) => {
-          if (t.role !== 'agent' || !t.streaming) return t;
-          return {
-            ...t,
-            streaming: false,
-            stopped: true,
-            thinking: {
-              ...t.thinking,
-              live: false,
-              duration: t.thinking.duration || '1s',
-            },
-            tools: t.tools.map((tool) =>
-              tool.status === 'running' ? { ...tool, status: 'cancelled' } : tool,
-            ),
-          };
-        }),
-      };
-    });
-  }, []);
+  // The queue shown in the composer = messages for the conversation on screen.
+  const visibleQueue = React.useMemo(
+    () => queue.filter((q) => q.convId === activeConvId),
+    [queue, activeConvId],
+  );
 
-  const removeQueued = React.useCallback((index: number) => {
-    setQueue((prev) => prev.filter((_, idx) => idx !== index));
-  }, []);
+  const removeQueued = React.useCallback(
+    (index: number) => {
+      const item = visibleQueue[index];
+      if (item) setQueue((prev) => prev.filter((q) => q.id !== item.id));
+    },
+    [visibleQueue],
+  );
 
   const runQueued = React.useCallback(
     (index: number) => {
-      if (runningRef.current) return;
-      const item = queueRef.current[index];
-      if (!item) return;
-      setQueue((prev) => prev.filter((_, idx) => idx !== index));
-      startRun(item.text, item.context);
+      const item = visibleQueue[index];
+      if (!item || activeRunsRef.current[item.convId ?? NEW_KEY]) return;
+      setQueue((prev) => prev.filter((q) => q.id !== item.id));
+      startRun(item.convId, item.text, item.files);
     },
-    [startRun],
+    [visibleQueue, startRun],
   );
 
+  // ---- composer popovers --------------------------------------------------
   const handleDraftChange = React.useCallback((val: string) => {
     setDraft(val);
-    let nextPop: PopoverMode = null;
-    if (/^\/[\w-]*$/.test(val)) nextPop = 'slash';
-    else if (/(^|\s)@[\w.-]*$/.test(val)) nextPop = 'mention';
-    setPopMode(nextPop);
+    setPopMode(/(^|\s)@[\w.-]*$/.test(val) ? 'mention' : null);
     setActiveMenuIndex(0);
   }, []);
 
   const menuItems: PopoverMenuItem[] = React.useMemo(() => {
-    if (popMode === 'slash') {
-      const query = draft.slice(1).toLowerCase();
-      return SLASH_COMMANDS.filter((c) => c.name.slice(1).startsWith(query)).map((c) => ({
-        name: c.name,
-        desc: c.desc,
-        icon: c.icon,
-        hint: '',
-        onSelect: () => {
-          setDraft(`${c.name} `);
-          setPopMode(null);
-          setActiveMenuIndex(0);
-          focusComposer();
-        },
-      }));
-    }
-
-    if (popMode === 'mention') {
-      const match = draft.match(/@([\w.-]*)$/);
-      const query = (match?.[1] ?? '').toLowerCase();
-      return SOURCES.filter((s) => s.label.toLowerCase().includes(query)).map((s) => ({
-        name: s.label,
-        desc: s.desc,
-        icon: KIND_ICON[s.kind],
-        hint: chips.some((c) => c.label === s.label) ? 'Added' : '',
+    if (popMode !== 'mention') return [];
+    const query = (draft.match(/@([\w.-]*)$/)?.[1] ?? '').toLowerCase();
+    return conversationFiles
+      .filter((f) => f.filename.toLowerCase().includes(query))
+      .map((f) => ({
+        name: f.filename,
+        desc: 'Uploaded file',
+        icon: 'file-spreadsheet',
+        hint: attachments.some((a) => a.id === f.id) ? 'Added' : '',
         onSelect: () => {
           setDraft((prev) => prev.replace(/@[\w.-]*$/, ''));
           setPopMode(null);
           setActiveMenuIndex(0);
-          addChip(s.kind, s.label);
+          addAttachment(f);
         },
       }));
-    }
-
-    return [];
-  }, [popMode, draft, chips, focusComposer, addChip]);
+  }, [popMode, draft, conversationFiles, attachments, addAttachment]);
 
   const handleComposerKeyDown = React.useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-      if (popMode) {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          setPopMode(null);
-          setActiveMenuIndex(0);
-          return;
-        }
-        if (e.key === 'ArrowDown' && menuItems.length > 0) {
-          e.preventDefault();
-          setActiveMenuIndex((prev) => (prev + 1) % menuItems.length);
-          return;
-        }
-        if (e.key === 'ArrowUp' && menuItems.length > 0) {
-          e.preventDefault();
-          setActiveMenuIndex((prev) => (prev - 1 + menuItems.length) % menuItems.length);
-          return;
-        }
-        if (e.key === 'Enter' && !e.shiftKey) {
-          e.preventDefault();
-          const picked = menuItems[activeMenuIndex] ?? menuItems[0];
-          if (picked) {
-            picked.onSelect();
-          } else {
-            sendDraft();
-          }
-          return;
-        }
+      if (!popMode) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setPopMode(null);
+        setActiveMenuIndex(0);
+        return;
+      }
+      if (menuItems.length === 0) return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setActiveMenuIndex((prev) => (prev + 1) % menuItems.length);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setActiveMenuIndex((prev) => (prev - 1 + menuItems.length) % menuItems.length);
+      } else if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        (menuItems[activeMenuIndex] ?? menuItems[0])?.onSelect();
       }
     },
-    [popMode, menuItems, activeMenuIndex, sendDraft],
+    [popMode, menuItems, activeMenuIndex],
   );
 
   const openMentionMenu = React.useCallback(() => {
@@ -653,25 +665,23 @@ export function useAgentChat({
     focusComposer();
   }, [focusComposer]);
 
-  const openSlashMenu = React.useCallback(() => {
-    setDraft('/');
-    setPopMode('slash');
-    setActiveMenuIndex(0);
-    focusComposer();
-  }, [focusComposer]);
-
-  const attachSampleFile = React.useCallback(() => {
-    addChip('file', 'targets_fy26.csv');
-  }, [addChip]);
+  // ---- conversations ------------------------------------------------------
+  /** Unsent attachments belong to the conversation they were added in; never carry them over. */
+  const clearUnsentFiles = React.useCallback(() => {
+    setAttachments([]);
+    setStaged([]);
+  }, []);
 
   const startNewChat = React.useCallback(() => {
-    setActiveConvId('new');
+    setActiveConvId(null);
+    clearUnsentFiles();
     setPopMode(null);
     setActiveMenuIndex(0);
+    setThreadError(null);
     focusComposer();
-  }, [focusComposer]);
+  }, [focusComposer, clearUnsentFiles]);
 
-  // Global ⌘ N shortcut for starting a new analysis
+  // Global ⌘ N shortcut for starting a new conversation
   React.useEffect(() => {
     const onWindowKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'n') {
@@ -683,69 +693,104 @@ export function useAgentChat({
     return () => window.removeEventListener('keydown', onWindowKeyDown);
   }, [startNewChat]);
 
-  const selectConversation = React.useCallback((id: string) => {
-    setActiveConvId(id);
-    setPopMode(null);
-    setActiveMenuIndex(0);
-  }, []);
+  const selectConversation = React.useCallback(
+    (id: string) => {
+      if (id !== activeConvRef.current) clearUnsentFiles();
+      setActiveConvId(id);
+      setPopMode(null);
+      setActiveMenuIndex(0);
+      setThreadError(null);
+      if (loadedRef.current.has(id)) return;
+      loadedRef.current.add(id);
+      setThreadLoading(true);
+      void (async () => {
+        try {
+          const [loaded, active] = await Promise.all([
+            runtime.loadThread(id),
+            runtime.activeRun(id),
+          ]);
+          if (!mountedRef.current) return;
+          let list = loaded;
+          if (active) {
+            // A run is in flight: drop the partial agent turn Foundry may already list and
+            // replay the run's full event log into a fresh live turn instead (no duplicates).
+            if (list[list.length - 1]?.role === 'agent') list = list.slice(0, -1);
+            const turnId = `a_run_${active.id}`;
+            const live: AgentTurn = { ...newAgentTurn(turnId, formatNow()), runId: active.id };
+            list = [...list, live];
+            setActiveRuns((prev) => ({ ...prev, [id]: { turnId, runId: active.id } }));
+            attach(turnId, active.id, 0, id);
+          }
+          // The composer stays usable while loading, so turns may already have been added
+          // locally under this id. Keep them after the server snapshot instead of overwriting.
+          const snapshot = list;
+          setThreads((prev) => ({ ...prev, [id]: [...snapshot, ...(prev[id] ?? [])] }));
+        } catch (e) {
+          loadedRef.current.delete(id); // allow retry by re-selecting
+          if (mountedRef.current) setThreadError(errMsg(e));
+        } finally {
+          if (mountedRef.current) setThreadLoading(false);
+        }
+      })();
+    },
+    [runtime, attach, clearUnsentFiles],
+  );
 
   const copyTurn = React.useCallback((turn: AgentTurn) => {
-    const text = serializeTurnText(turn);
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(text).catch(() => {});
+      void navigator.clipboard.writeText(turn.text).catch(() => {});
     }
     setCopiedTurnId(turn.id);
     if (copyTimerRef.current != null) window.clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = window.setTimeout(() => {
-      setCopiedTurnId(null);
-    }, 1400);
+    copyTimerRef.current = window.setTimeout(() => setCopiedTurnId(null), 1400);
   }, []);
 
   const toggleFeedback = React.useCallback((turnId: string, dir: 'up' | 'down') => {
-    setFeedback((prev) => ({
-      ...prev,
-      [turnId]: prev[turnId] === dir ? null : dir,
-    }));
+    setFeedback((prev) => ({ ...prev, [turnId]: prev[turnId] === dir ? null : dir }));
   }, []);
 
   const retryFromTurn = React.useCallback(
     (turnIndex: number) => {
       const prevTurn = turns[turnIndex - 1];
-      if (prevTurn && prevTurn.role === 'user') {
-        submitPrompt(prevTurn.text, prevTurn.context);
-      }
+      if (prevTurn && prevTurn.role === 'user') submitPrompt(prevTurn.text, prevTurn.files);
     },
     [turns, submitPrompt],
   );
 
   const conversationSections: ConversationSection[] = React.useMemo(() => {
     const query = convSearch.trim().toLowerCase();
-    return CONVERSATION_SECTIONS.map((sec) => {
-      const items = sec.section === 'Today' ? [...customConvs, ...sec.items] : sec.items;
-      return {
-        section: sec.section,
-        items: items.filter((c) => !query || c.title.toLowerCase().includes(query)),
-      };
-    }).filter((sec) => sec.items.length > 0);
-  }, [customConvs, convSearch]);
+    const order = ['Today', 'Yesterday', 'Earlier', 'Recent'];
+    const groups = new Map<string, ConversationSection['items']>();
+    for (const c of conversations) {
+      if (query && !c.title.toLowerCase().includes(query)) continue;
+      const s = sectionFor(c.createdAt);
+      groups.set(s, [...(groups.get(s) ?? []), c]);
+    }
+    return order.filter((s) => groups.has(s)).map((s) => ({ section: s, items: groups.get(s)! }));
+  }, [conversations, convSearch]);
 
-  const currentConversation = React.useMemo(() => {
-    const all = CONVERSATION_SECTIONS.flatMap((sec) =>
-      sec.section === 'Today' ? [...customConvs, ...sec.items] : sec.items,
-    );
-    return all.find((c) => c.id === activeConvId);
-  }, [customConvs, activeConvId]);
+  const agentTurns = React.useMemo(
+    () => turns.filter((t): t is AgentTurn => t.role === 'agent'),
+    [turns],
+  );
+  const artifactTurn =
+    agentTurns.find((t) => t.id === artifactTurnId) ??
+    [...agentTurns].reverse().find((t) => t.text) ??
+    null;
+  const traceTurn =
+    agentTurns.find((t) => t.id === traceTurnId) ?? agentTurns[agentTurns.length - 1] ?? null;
 
-  const headerTitle =
-    activeConvId === 'new'
-      ? 'New analysis'
-      : currentConversation?.title ?? 'EMEA Q3 revenue review';
-  const headerBreadcrumbParent = currentConversation?.meta ?? 'Finance FY26';
+  const headerTitle = activeConvId
+    ? (conversations.find((c) => c.id === activeConvId)?.title ?? 'Conversation')
+    : 'New conversation';
 
   return {
     rootRef,
     scrollRef,
     taRef,
+    fileInputRef,
+    agent,
+    agentError,
     layout,
     setLayoutMode,
     effectiveHistOpen,
@@ -759,34 +804,43 @@ export function useAgentChat({
     viewTrace,
     tab,
     setTab,
-    artifactView,
-    setArtifactView,
-    dashVersion,
-    published,
-    setPublished,
+    artifactTurn,
+    traceTurn,
     activeConvId,
     selectConversation,
     startNewChat,
     conversationSections,
+    convError,
     convSearch,
     setConvSearch,
     fileSearch,
     setFileSearch,
     headerTitle,
-    headerBreadcrumbParent,
+    headerBreadcrumbParent: agent?.name ?? 'Agent',
     turns,
+    threadLoading,
+    threadError,
     running,
-    runConvId,
+    runningConvIds: Object.keys(activeRuns),
     draft,
     handleDraftChange,
     handleComposerKeyDown,
     sendDraft,
     submitPrompt,
     stopRun,
+    resolveApproval,
     chips,
-    addChip,
     removeChip,
-    queue,
+    addAttachment,
+    conversationFiles,
+    attachments,
+    uploading,
+    uploadError,
+    openFilePicker,
+    handleFileInput,
+    handleDrop,
+    uploadFiles,
+    queue: visibleQueue,
     removeQueued,
     runQueued,
     popMode,
@@ -794,12 +848,8 @@ export function useAgentChat({
     menuItems,
     activeMenuIndex,
     openMentionMenu,
-    openSlashMenu,
-    attachSampleFile,
     openKeys,
     toggleOpenKey,
-    openSchemas,
-    toggleSchema,
     copiedTurnId,
     copyTurn,
     feedback,

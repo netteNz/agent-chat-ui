@@ -1,5 +1,4 @@
 import { Button } from '../../components/core/Button.tsx';
-import { Icon } from '../../components/core/Icon.tsx';
 import { IconButton } from '../../components/core/IconButton.tsx';
 import { SearchInput } from '../../components/core/SearchInput.tsx';
 import {
@@ -7,15 +6,15 @@ import {
   SectionLabel,
 } from '../../components/panes/ConversationItem.tsx';
 import { PaneHeader } from '../../components/panes/PaneHeader.tsx';
-import { PROJECTS } from './runtime/seedData.ts';
 import type { ConversationSection } from './types.ts';
 
 export interface HistoryPaneProps {
   activeConvId: string;
   sections: ConversationSection[];
   search: string;
-  running: boolean;
-  runConvId: string | null;
+  runningConvIds: string[];
+  agentName: string;
+  error: string | null;
   onSearchChange: (q: string) => void;
   onSelectConv: (id: string) => void;
   onNewChat: () => void;
@@ -26,8 +25,9 @@ export function HistoryPane({
   activeConvId,
   sections,
   search,
-  running,
-  runConvId,
+  runningConvIds,
+  agentName,
+  error,
   onSearchChange,
   onSelectConv,
   onNewChat,
@@ -52,8 +52,7 @@ export function HistoryPane({
           type="button"
           className="flex items-center gap-[6px] bg-transparent border-0 py-1 px-0 text-fg-1 font-sans text-[14px] font-bold cursor-pointer min-w-0"
         >
-          <span className="truncate">Northwind Finance</span>
-          <Icon name="chevrons-up-down" size={14} color="var(--text-label)" />
+          <span className="truncate">{agentName}</span>
         </button>
       </PaneHeader>
 
@@ -67,7 +66,7 @@ export function HistoryPane({
           style={{ paddingLeft: 10, paddingRight: 10 }}
         >
           <span className="flex items-center w-full">
-            <span className="flex-1">New analysis</span>
+            <span className="flex-1">New chat</span>
             <span className="font-mono text-[11px] text-text-faint font-normal">
               ⌘ N
             </span>
@@ -81,15 +80,11 @@ export function HistoryPane({
       </div>
 
       <div className="flex-1 min-h-0 overflow-auto px-2 pt-1 pb-4">
-        <SectionLabel>Projects</SectionLabel>
-        {PROJECTS.map((p) => (
-          <ConversationItem
-            key={p.name}
-            title={p.name}
-            count={p.count}
-            icon="folder"
-          />
-        ))}
+        {error && (
+          <div role="alert" className="px-2 py-3 text-[12.5px] text-text-muted">
+            Couldn’t load chats: {error}
+          </div>
+        )}
 
         {sections.map((sec) => (
           <div key={sec.section}>
@@ -99,32 +94,20 @@ export function HistoryPane({
                 key={item.id}
                 title={item.title}
                 active={item.id === activeConvId}
-                running={running && runConvId === item.id}
+                running={runningConvIds.includes(item.id)}
                 onClick={() => onSelectConv(item.id)}
               />
             ))}
           </div>
         ))}
 
-        {sections.length === 0 && (
+        {sections.length === 0 && !error && (
           <div className="px-2 py-4 text-text-label text-[13px]">
-            No chats match “{search}”.
+            {search ? `No chats match “${search}”.` : 'No conversations yet.'}
           </div>
         )}
       </div>
 
-      <div className="flex-none flex items-center gap-[10px] py-[10px] pr-3 pl-4 border-t-2 border-rule-strong">
-        <div className="w-[30px] h-[30px] rounded-full bg-border text-fg-1 flex items-center justify-center text-[11px] font-bold flex-none">
-          MR
-        </div>
-        <div className="flex-1 min-w-0 flex flex-col">
-          <span className="text-[13px] font-semibold text-fg-1 truncate">
-            Maya Reyes
-          </span>
-          <span className="text-[11.5px] text-text-label">FP&amp;A · Admin</span>
-        </div>
-        <IconButton icon="ellipsis" label="Account" size={30} />
-      </div>
     </aside>
   );
 }
