@@ -252,6 +252,46 @@ describe('AgentChat streaming turns', () => {
     expect(within(group).queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
   });
 
+  it('restores Approve/Deny when the approval request fails, so the user can retry', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime();
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    const run = await startRun(fake, user, 'Delete the thing');
+    act(() => run.emit({ type: 'approval_required', id: 'mcpr_1', name: 'delete_item', server: 'docs' }));
+    const group = await screen.findByRole('group', { name: 'Approval for delete_item' });
+
+    vi.mocked(fake.runtime.approve).mockRejectedValueOnce(new Error('network down'));
+    await user.click(within(group).getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(within(group).getByRole('button', { name: 'Approve' })).toBeInTheDocument());
+    expect(within(group).getByText(/Approval needed/)).toBeInTheDocument();
+  });
+
+  it('Stop before the run exists cancels it and leaves the conversation free for new messages', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime();
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+
+    // Hold startTurn open so Stop lands before the run id comes back.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const real = vi.mocked(fake.runtime.startTurn).getMockImplementation()!;
+    vi.mocked(fake.runtime.startTurn).mockImplementationOnce(async (...args) => {
+      await gate;
+      return real(...args);
+    });
+
+    await send(user, 'First');
+    await user.click(await screen.findByRole('button', { name: 'Stop' }));
+    await act(async () => release());
+    await waitFor(() => expect(fake.runtime.cancel).toHaveBeenCalled());
+
+    // Not stuck "running": the next message starts a run instead of being queued.
+    await startRun(fake, user, 'Second');
+    expect(fake.runtime.startTurn).toHaveBeenCalledTimes(2);
+  });
+
   it('shows an OAuth consent link that opens safely in a new tab', async () => {
     const user = userEvent.setup();
     const fake = createFakeRuntime();

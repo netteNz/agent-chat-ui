@@ -1,7 +1,17 @@
 import type { UiEvent } from './events.ts';
 
-/** Browser talks to this base: '/api' (Vite proxy locally, SWA linked backend) or a direct backend host. */
-export const API_BASE: string = import.meta.env.VITE_API_BASE_URL ?? '/api';
+/**
+ * Browser talks to this base: '/api' (Vite proxy locally, SWA linked backend) or a direct
+ * backend host. Every backend route lives under /api, so a bare host such as
+ * `https://backend.example.com` gets `/api` appended; a base that already ends in /api is kept.
+ */
+export const API_BASE: string = normalizeBase(import.meta.env.VITE_API_BASE_URL);
+
+export function normalizeBase(configured: string | undefined): string {
+  if (!configured) return '/api';
+  const trimmed = configured.replace(/\/+$/, '');
+  return /\/api$/.test(trimmed) ? trimmed : `${trimmed}/api`;
+}
 
 export class ApiError extends Error {
   readonly status: number;

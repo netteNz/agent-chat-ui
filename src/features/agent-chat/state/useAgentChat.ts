@@ -16,6 +16,16 @@ import { isActive } from '../types.ts';
 import { applyEvent, newAgentTurn } from './reducer.ts';
 
 const VALID_LAYOUTS: readonly LayoutMode[] = ['chat-first', 'artifact-first', 'focus'];
+
+/**
+ * Fail a turn client-side (lost stream, start error). Goes through the reducer's own `done`
+ * path so live reasoning stops and running tools are closed exactly as a server-side failure
+ * would close them; otherwise spinners and trace durations would run on forever.
+ */
+function closeFailed(t: AgentTurn, message: string): AgentTurn {
+  const closed = applyEvent(t, { type: 'done', status: 'failed', reason: message, seq: 0, at: Date.now() / 1000 });
+  return { ...closed, error: { message, retryable: true } };
+}
 /** Thread key for a conversation that doesn't exist server-side yet. */
 const NEW_KEY = '__new__';
 
@@ -396,13 +406,7 @@ export function useAgentChat({
         onError: (err) => {
           clearRun(turnId);
           updateAgentTurn(turnId, (t) =>
-            isActive(t)
-              ? {
-                  ...t,
-                  status: 'failed',
-                  error: { message: `Lost the run stream: ${err.message}`, retryable: true },
-                }
-              : t,
+            isActive(t) ? closeFailed(t, `Lost the run stream: ${err.message}`) : t,
           );
         },
       });
@@ -414,12 +418,7 @@ export function useAgentChat({
   const failTurn = React.useCallback(
     (turnId: string, message: string) => {
       clearRun(turnId);
-      updateAgentTurn(turnId, (t) => ({
-        ...t,
-        status: 'failed',
-        reasoning: { ...t.reasoning, live: false },
-        error: { message, retryable: true },
-      }));
+      updateAgentTurn(turnId, (t) => closeFailed(t, message));
     },
     [clearRun, updateAgentTurn],
   );
@@ -472,12 +471,14 @@ export function useAgentChat({
           const { runId } = await runtime.startTurn(target, text, files);
           if (!mountedRef.current) return;
           updateAgentTurn(turnId, (t) => ({ ...t, runId }));
-          setActiveRuns((prev) => ({ ...prev, [target]: { turnId, runId } }));
           if (cancelledRef.current.has(turnId)) {
-            // Stop was pressed before the run existed; cancel it now that we have its id.
+            // Stop was pressed before the run existed; cancel it now that we have its id. Don't
+            // register it in activeRuns: stopRun already cleared it, and re-adding it here would
+            // leave the conversation "running" forever with every new message queued.
             void runtime.cancel(runId).catch(() => {});
             return;
           }
+          setActiveRuns((prev) => ({ ...prev, [target]: { turnId, runId } }));
           attach(turnId, runId, 0, target);
         } catch (e) {
           if (mountedRef.current) failTurn(turnId, errMsg(e));
@@ -565,11 +566,20 @@ export function useAgentChat({
       try {
         await runtime.approve(entry.runId, approvalId, approve);
       } catch (e) {
+        // The server is still waiting on this decision: roll the optimistic update back so the
+        // Approve/Deny buttons come back and the user can try again.
         updateAgentTurn(turnId, (t) => ({
           ...t,
-          error: { message: `Approval failed: ${errMsg(e)}`, retryable: false },
+          approvals: t.approvals.map((a) => (a.id === approvalId ? { ...a, state: 'pending' as const } : a)),
+          status: t.status === 'streaming' ? 'awaiting_approval' : t.status,
+          error: { message: `Approval didn’t go through: ${errMsg(e)}. Try again.`, retryable: false },
         }));
+        return;
       }
+      // Clear a previous failed-attempt message once a retry succeeds.
+      updateAgentTurn(turnId, (t) =>
+        t.error?.message.startsWith('Approval didn’t go through') ? { ...t, error: undefined } : t,
+      );
     },
     [runtime, updateAgentTurn],
   );
@@ -656,13 +666,20 @@ export function useAgentChat({
   }, [focusComposer]);
 
   // ---- conversations ------------------------------------------------------
+  /** Unsent attachments belong to the conversation they were added in; never carry them over. */
+  const clearUnsentFiles = React.useCallback(() => {
+    setAttachments([]);
+    setStaged([]);
+  }, []);
+
   const startNewChat = React.useCallback(() => {
     setActiveConvId(null);
+    clearUnsentFiles();
     setPopMode(null);
     setActiveMenuIndex(0);
     setThreadError(null);
     focusComposer();
-  }, [focusComposer]);
+  }, [focusComposer, clearUnsentFiles]);
 
   // Global ⌘ N shortcut for starting a new conversation
   React.useEffect(() => {
@@ -678,6 +695,7 @@ export function useAgentChat({
 
   const selectConversation = React.useCallback(
     (id: string) => {
+      if (id !== activeConvRef.current) clearUnsentFiles();
       setActiveConvId(id);
       setPopMode(null);
       setActiveMenuIndex(0);
@@ -701,11 +719,12 @@ export function useAgentChat({
             const live: AgentTurn = { ...newAgentTurn(turnId, formatNow()), runId: active.id };
             list = [...list, live];
             setActiveRuns((prev) => ({ ...prev, [id]: { turnId, runId: active.id } }));
-            setThreads((prev) => ({ ...prev, [id]: list }));
             attach(turnId, active.id, 0, id);
-          } else {
-            setThreads((prev) => ({ ...prev, [id]: list }));
           }
+          // The composer stays usable while loading, so turns may already have been added
+          // locally under this id. Keep them after the server snapshot instead of overwriting.
+          const snapshot = list;
+          setThreads((prev) => ({ ...prev, [id]: [...snapshot, ...(prev[id] ?? [])] }));
         } catch (e) {
           loadedRef.current.delete(id); // allow retry by re-selecting
           if (mountedRef.current) setThreadError(errMsg(e));
@@ -714,7 +733,7 @@ export function useAgentChat({
         }
       })();
     },
-    [runtime, attach],
+    [runtime, attach, clearUnsentFiles],
   );
 
   const copyTurn = React.useCallback((turn: AgentTurn) => {

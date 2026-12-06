@@ -28,7 +28,19 @@ export interface AgentRuntime {
 export function createHttpRuntime(): AgentRuntime {
   return {
     getAgent: () => api.getAgent(),
-    listConversations: async () => (await api.listConversations()).items,
+    listConversations: async () => {
+      // Follow the backend's cursor so history isn't silently truncated to the first page.
+      // The page cap guards against a backend that keeps returning the same cursor.
+      const all: ConversationSummary[] = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < 50; page++) {
+        const res = await api.listConversations(cursor);
+        all.push(...res.items);
+        if (!res.hasMore || !res.next || res.next === cursor) break;
+        cursor = res.next;
+      }
+      return all;
+    },
     createConversation: async (title) => (await api.createConversation(title)).id,
     loadThread: async (id) => mapItems((await api.listItems(id)).items),
     activeRun: async (id) => (await api.activeRun(id)).run,

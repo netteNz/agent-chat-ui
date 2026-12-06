@@ -39,7 +39,8 @@ export interface ApprovalRecord {
   name: string;
   server?: string;
   args?: unknown;
-  state: 'pending' | 'approved' | 'denied';
+  /** 'unknown': reloaded from history with no recorded decision. */
+  state: 'pending' | 'approved' | 'denied' | 'unknown';
 }
 
 export interface ConsentRecord {
