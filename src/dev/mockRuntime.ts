@@ -1,0 +1,301 @@
+/**
+ * Dev-only fake backend for visual work: `npm run dev:web`, then open `/?mock=1`.
+ *
+ * Loaded exclusively through a dynamic import behind `import.meta.env.DEV` (see main.tsx), so
+ * Vite drops it from production bundles. It deliberately does NOT import vitest (unlike
+ * __tests__/fakeRuntime.ts) and runs on real wall-clock timers, so `at` stamps are real and the
+ * run ledger shows plausible elapsed figures.
+ *
+ * Scenarios are picked by keyword in the prompt:
+ *   (default)  reasoning -> 2 tools -> streamed markdown answer with a table -> usage -> done
+ *   "approve"  approval_required; the run is parked until `approve()` resumes (or denies) it
+ *   "fail"     a tool times out, then `error` + `done{failed}`
+ *   "slow"     ~20 s of streamed text, for scroll / "Jump to latest" testing
+ */
+import type { AgentRuntime, RunHandlers } from '../features/agent-chat/runtime/adapter.ts';
+import type { AgentInfo, ConversationSummary } from '../features/agent-chat/runtime/api.ts';
+import type { UiEvent } from '../features/agent-chat/runtime/events.ts';
+import type { AgentTurn, Turn } from '../features/agent-chat/types.ts';
+
+/** UiEvent minus the fields the runner stamps (distributive so each member keeps its own shape). */
+type Draft<T> = T extends unknown ? Omit<T, 'seq' | 'at'> : never;
+type DraftEvent = Draft<UiEvent>;
+
+/** One scripted step: wait, then either emit an event or park until approval. */
+type Step = { wait: number; emit: DraftEvent } | { wait: number; park: 'approval' };
+
+const AGENT: AgentInfo = {
+  name: 'Meridian Desk',
+  version: '12',
+  description:
+    'Research desk for portfolio questions. Searches your notes, pulls market prices and drafts short reports.',
+  model: 'gpt-5.1',
+  tools: [
+    { type: 'function', label: 'vault_search' },
+    { type: 'function', label: 'query_prices' },
+    { type: 'function', label: 'summarize_filing' },
+    { type: 'mcp', label: 'send_report' },
+  ],
+};
+
+const now = () => Date.now() / 1000;
+const ago = (hours: number) => now() - hours * 3600;
+
+const CONVERSATIONS: ConversationSummary[] = [
+  { id: 'mock_c1', title: 'Q3 exposure by sector', createdAt: ago(0.5) },
+  { id: 'mock_c2', title: 'Summarize the latest 10-K for ACME', createdAt: ago(3) },
+  { id: 'mock_c3', title: 'Rebalance drift check', createdAt: ago(26) },
+  { id: 'mock_c4', title: 'Why did the energy basket lag?', createdAt: ago(80) },
+];
+
+const ANSWER = `Energy lagged mainly because of **two** things:
+
+- Crude fell 6.1% over the window while the basket carried a 38% weight in producers.
+- Refiners rallied, but they were only 9% of the basket.
+
+| Sleeve | Weight | Return |
+| --- | ---: | ---: |
+| Producers | 38% | -7.4% |
+| Refiners | 9% | +4.2% |
+| Services | 21% | -1.8% |
+
+Rotating 5 points from producers to refiners would have cut the shortfall by roughly a third.`;
+
+const SEEDED_THREAD: Turn[] = [
+  { id: 'mu1', role: 'user', time: '09:12', text: 'Why did the energy basket lag?', files: [], context: [] },
+  {
+    id: 'ma1',
+    role: 'agent',
+    time: '09:12',
+    status: 'completed',
+    reasoning: { text: '', live: false },
+    // Reloaded history has no timestamps, so the ledger shows only the time (by design).
+    tools: [
+      { id: 'mt1', kind: 'function', name: 'query_prices', args: { basket: 'energy' }, output: { ok: true }, status: 'done' },
+    ],
+    approvals: [],
+    consents: [],
+    text: ANSWER,
+    citations: [],
+  } satisfies AgentTurn,
+];
+
+/** Split text into chunks of roughly `n` words, keeping whitespace so Markdown survives. */
+function chunk(text: string, n: number): string[] {
+  const words = text.match(/\S+\s*/g) ?? [];
+  const out: string[] = [];
+  for (let i = 0; i < words.length; i += n) out.push(words.slice(i, i + n).join(''));
+  return out;
+}
+
+const reasoningSteps = (summary: string, totalMs: number): Step[] => {
+  const parts = chunk(summary, 4);
+  return parts.map((delta) => ({
+    wait: totalMs / parts.length,
+    emit: { type: 'reasoning_delta', delta } as DraftEvent,
+  }));
+};
+
+const textSteps = (text: string, totalMs: number, words = 3): Step[] => {
+  const parts = chunk(text, words);
+  return parts.map((delta) => ({
+    wait: totalMs / parts.length,
+    emit: { type: 'text_delta', itemId: 'msg_1', delta } as DraftEvent,
+  }));
+};
+
+const tool = (id: string, name: string, args: unknown, ms: number, output: unknown): Step[] => [
+  { wait: 150, emit: { type: 'tool_started', id, kind: 'function', name, args } },
+  { wait: ms, emit: { type: 'tool_completed', id, status: 'done', output } },
+];
+
+const usage = (input: number, output: number): Step => ({
+  wait: 100,
+  emit: { type: 'usage', input, output, reasoning: 180 },
+});
+
+const done: Step = { wait: 80, emit: { type: 'done', status: 'completed' } };
+
+function longAnswer(): string {
+  const para = (i: number) =>
+    `Section ${i}. The desk compared realised volatility, drawdown and carry across the sleeves and found that dispersion widened as the window progressed, which is why the aggregate figure hides most of the story.`;
+  return Array.from({ length: 22 }, (_, i) => para(i + 1)).join('\n\n');
+}
+
+/** Scenario script for a prompt. `approval` is the tail played after the user decides. */
+function scriptFor(prompt: string): { head: Step[]; approved?: Step[]; denied?: Step[] } {
+  const p = prompt.toLowerCase();
+  const reasoning = reasoningSteps(
+    '**Planning the lookup.** Start with the vault notes on the basket, then pull prices for the window and compare sleeve returns.',
+    2100,
+  );
+
+  if (p.includes('approve')) {
+    return {
+      head: [
+        ...reasoningSteps('**Drafting the report.** Sending it needs your sign-off first.', 1200),
+        { wait: 100, emit: { type: 'reasoning_done' } },
+        {
+          wait: 200,
+          emit: {
+            type: 'approval_required',
+            id: 'appr_1',
+            name: 'send_report',
+            server: 'mail',
+            args: { to: 'pm@example.com', subject: 'Energy basket review' },
+          },
+        },
+        { wait: 0, park: 'approval' },
+      ],
+      approved: [
+        ...tool('t_send', 'send_report', { to: 'pm@example.com' }, 1400, { sent: true }),
+        ...textSteps('Done. The report was sent to pm@example.com.', 700),
+        usage(980, 140),
+        done,
+      ],
+      denied: [...textSteps('Understood. I did not send the report.', 500), usage(620, 60), done],
+    };
+  }
+
+  if (p.includes('fail')) {
+    return {
+      head: [
+        ...reasoning,
+        { wait: 100, emit: { type: 'reasoning_done' } },
+        { wait: 150, emit: { type: 'tool_started', id: 't_fail', kind: 'function', name: 'query_prices', args: { basket: 'energy' } } },
+        { wait: 1800, emit: { type: 'tool_completed', id: 't_fail', status: 'failed', error: 'timed out after 60s' } },
+        { wait: 200, emit: { type: 'error', message: 'The price service did not respond in time.', retryable: true } },
+        { wait: 50, emit: { type: 'done', status: 'failed', reason: 'tool timeout' } },
+      ],
+    };
+  }
+
+  if (p.includes('slow')) {
+    return {
+      head: [
+        ...reasoning,
+        { wait: 100, emit: { type: 'reasoning_done' } },
+        ...tool('t_a', 'vault_search', { query: 'energy basket' }, 1200, { hits: 4 }),
+        // ~20 s of streamed text so the scroll pin / "Jump to latest" can be exercised.
+        ...textSteps(longAnswer(), 20000, 4),
+        usage(3100, 1450),
+        done,
+      ],
+    };
+  }
+
+  return {
+    head: [
+      ...reasoning,
+      { wait: 100, emit: { type: 'reasoning_done' } },
+      ...tool('t_a', 'vault_search', { query: 'energy basket underperformance' }, 1300, { hits: 4 }),
+      ...tool('t_b', 'query_prices', { basket: 'energy', window: '90d' }, 1400, { rows: 90 }),
+      ...textSteps(ANSWER, 3200),
+      usage(1840, 420),
+      done,
+    ],
+  };
+}
+
+interface MockRun {
+  id: string;
+  log: UiEvent[];
+  handlers: RunHandlers | null;
+  timers: Set<number>;
+  finished: boolean;
+  resume: ((approved: boolean) => void) | null;
+}
+
+export function createMockRuntime(): AgentRuntime {
+  const runs = new Map<string, MockRun>();
+  const conversations = [...CONVERSATIONS];
+  const threads: Record<string, Turn[]> = { mock_c1: SEEDED_THREAD };
+  let runCounter = 0;
+  let convCounter = 0;
+  let lastAt = 0;
+
+  const emit = (run: MockRun, d: DraftEvent) => {
+    // Wall clock, but strictly increasing so the ledger never shows negative gaps.
+    lastAt = Math.max(now(), lastAt + 0.001);
+    const ev = { ...d, seq: run.log.length + 1, at: lastAt } as UiEvent;
+    run.log.push(ev);
+    run.handlers?.onEvent(ev);
+    if (ev.type === 'done') {
+      run.finished = true;
+      run.handlers?.onEnd();
+    }
+  };
+
+  const play = (run: MockRun, steps: Step[], onPark?: () => void) => {
+    const next = (i: number) => {
+      const step = steps[i];
+      if (!step || run.finished) return;
+      const t = window.setTimeout(() => {
+        run.timers.delete(t);
+        if ('park' in step) {
+          onPark?.();
+          return;
+        }
+        emit(run, step.emit);
+        next(i + 1);
+      }, step.wait);
+      run.timers.add(t);
+    };
+    next(0);
+  };
+
+  return {
+    getAgent: async () => AGENT,
+    listConversations: async () => [...conversations],
+    createConversation: async (title) => {
+      const id = `mock_new${(convCounter += 1)}`;
+      conversations.unshift({ id, title: title ?? 'Untitled', createdAt: now() });
+      return id;
+    },
+    loadThread: async (id) => threads[id] ?? [],
+    activeRun: async () => null,
+    startTurn: async (convId, text) => {
+      const run: MockRun = {
+        id: `mock_run_${(runCounter += 1)}`,
+        log: [],
+        handlers: null,
+        timers: new Set(),
+        finished: false,
+        resume: null,
+      };
+      runs.set(run.id, run);
+      const script = scriptFor(text);
+      emit(run, { type: 'run_started', responseId: `resp_${run.id}`, conversationId: convId });
+      play(run, script.head, () => {
+        // Approval parked: approve() picks the matching tail script and plays it.
+        run.resume = (ok) => {
+          run.resume = null;
+          play(run, (ok ? script.approved : script.denied) ?? []);
+        };
+      });
+      return { runId: run.id };
+    },
+    events: (runId, afterSeq, handlers) => {
+      const run = runs.get(runId);
+      if (!run) return { close: () => {} };
+      run.handlers = handlers;
+      // Replay anything emitted before the subscription (matches the real backend's log replay).
+      queueMicrotask(() => {
+        run.log.filter((e) => e.seq > afterSeq).forEach(handlers.onEvent);
+        if (run.finished) handlers.onEnd();
+      });
+      return { close: () => void (run.handlers = null) };
+    },
+    cancel: async (runId) => {
+      const run = runs.get(runId);
+      if (!run) return;
+      run.timers.forEach((t) => window.clearTimeout(t));
+      run.timers.clear();
+      run.finished = true;
+    },
+    approve: async (runId, _approvalId, ok) => {
+      runs.get(runId)?.resume?.(ok);
+    },
+    uploadFile: async (file) => ({ id: `mock_file_${file.name}`, filename: file.name, bytes: file.size }),
+  };
+}
