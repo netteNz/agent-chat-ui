@@ -11,7 +11,7 @@ import { AgentTurnView } from './AgentTurnView.tsx';
 import { starterPrompts } from './starters.ts';
 import type { AgentInfo } from './runtime/api.ts';
 import type { PopoverMenuItem, PopoverMode } from './state/useAgentChat.ts';
-import type { AgentTurn, LayoutMode, QueueItem, Turn } from './types.ts';
+import { isActive, type AgentTurn, type LayoutMode, type QueueItem, type Turn } from './types.ts';
 
 const LAYOUT_OPTIONS: { value: LayoutMode; label: string }[] = [
   { value: 'chat-first', label: 'Chat' },
@@ -34,6 +34,8 @@ export interface ThreadPaneProps {
   title: string;
   running: boolean;
   turns: Turn[];
+  /** Identity of the thread on screen (conversation id, null for a new chat). */
+  threadKey: string | null;
   threadLoading: boolean;
   threadError: string | null;
   scrollRef: React.RefObject<HTMLDivElement | null>;
@@ -111,6 +113,7 @@ export function ThreadPane({
   title,
   running,
   turns,
+  threadKey,
   threadLoading,
   threadError,
   scrollRef,
@@ -159,13 +162,23 @@ export function ThreadPane({
   const starters = React.useMemo(() => starterPrompts(agent), [agent]);
 
   // Screen-reader status: announce the run starting and finishing, never individual tokens.
+  // Keyed on the latest agent turn's identity within one thread, not on `running`: switching
+  // between a busy and an idle conversation flips `running` without any run starting or ending.
   const [announcement, setAnnouncement] = React.useState('');
-  const wasRunning = React.useRef(false);
+  const lastAgent = React.useMemo(
+    () => [...turns].reverse().find((t): t is AgentTurn => t.role === 'agent'),
+    [turns],
+  );
+  const lastId = lastAgent?.id;
+  const lastLive = lastAgent ? isActive(lastAgent) : false;
+  const seen = React.useRef<{ thread: string | null; id?: string; live: boolean }>({ thread: threadKey, live: false });
   React.useEffect(() => {
-    if (running === wasRunning.current) return;
-    wasRunning.current = running;
-    setAnnouncement(running ? 'Response started' : 'Response finished');
-  }, [running]);
+    const prev = seen.current;
+    seen.current = { thread: threadKey, id: lastId, live: lastLive };
+    if (prev.thread !== threadKey) return; // a different conversation: just re-baseline
+    if (lastId !== prev.id && lastLive) setAnnouncement('Response started');
+    else if (lastId === prev.id && prev.live && !lastLive) setAnnouncement('Response finished');
+  }, [threadKey, lastId, lastLive]);
 
   // Radiogroup keyboard model: arrows move selection (and focus) between options.
   const onLayoutKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -347,7 +360,9 @@ export function ThreadPane({
         style={{ paddingLeft: threadPad, paddingRight: threadPad }}
         className="relative flex-none pb-3"
       >
-        {!atBottom && running && (
+        {/* Shown whenever the reader is above the latest content, not only mid-run: a stream
+            can finish while they're still reading further up. */}
+        {!atBottom && (
           <button
             type="button"
             onClick={onJumpToLatest}

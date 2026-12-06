@@ -216,7 +216,10 @@ export function useAgentChat({
   React.useEffect(() => {
     const el = scrollRef.current;
     if (el && running && atBottomRef.current) el.scrollTop = el.scrollHeight;
-  }, [threads, running]);
+    // Re-measure after content or thread changes: "Jump to latest" now shows whenever the
+    // reader isn't at the bottom, so a stale flag from another thread must not linger.
+    handleThreadScroll();
+  }, [threads, running, activeConvId, handleThreadScroll]);
 
   // Close every live subscription & timer on unmount (runs keep going server-side).
   React.useEffect(() => {

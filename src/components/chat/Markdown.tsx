@@ -95,7 +95,13 @@ const components: Components = {
         >
           {children}
         </a>
-        {host && <span className="ml-1 text-meta text-text-muted">{host}</span>}
+        {/* Visual-only when the link's aria-label already names the host; otherwise it's the
+            only place the host is spoken, so keep it in the accessibility tree. */}
+        {host && (
+          <span aria-hidden={text ? true : undefined} className="ml-1 text-meta text-text-muted">
+            {host}
+          </span>
+        )}
       </>
     );
   },

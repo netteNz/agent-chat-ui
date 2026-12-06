@@ -1,3 +1,4 @@
+import React from 'react';
 import { Markdown } from '../../components/chat/Markdown.tsx';
 import { hostOf, isHttpUrl, isObsidianOpenUri } from '../../components/chat/links.ts';
 import { formatValue } from '../../components/chat/formatValue.ts';
@@ -147,9 +148,46 @@ export function InspectorPane({
     .replace(/\*\*|__|\*|`|~~/g, '')
     .slice(0, 90);
 
+  // As an overlay sheet the inspector is modal: move focus in, keep Tab inside, and give focus
+  // back to whatever opened it when the sheet closes (or stops being a sheet).
+  const sheetRef = React.useRef<HTMLElement | null>(null);
+  React.useEffect(() => {
+    if (!overlay) return;
+    const sheet = sheetRef.current;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    sheet?.focus();
+    return () => {
+      const active = document.activeElement;
+      // Only steal focus back if it's still in the sheet (or lost to <body>).
+      if (!active || active === document.body || sheet?.contains(active)) opener?.focus();
+    };
+  }, [overlay]);
+
+  const trapTab = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (!overlay || e.key !== 'Tab' || !sheetRef.current) return;
+    const focusables = Array.from(
+      sheetRef.current.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), summary, [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (!first || !last) return;
+    const active = document.activeElement;
+    if (e.shiftKey && (active === first || active === sheetRef.current)) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && active === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
+
   return (
     <aside
+      ref={sheetRef}
       aria-label="Inspector"
+      {...(overlay ? { role: 'dialog', 'aria-modal': true, tabIndex: -1, onKeyDown: trapTab } : {})}
       className={[
         'flex flex-col min-w-0 min-h-0 bg-surface-pane border-l-2 border-rule-strong overflow-hidden',
         overlay
@@ -240,7 +278,7 @@ export function InspectorPane({
                             >
                               {c.title ?? c.url}
                             </a>
-                            <span className="ml-1 text-meta">{hostOf(c.url)}</span>
+                            <span aria-hidden="true" className="ml-1 text-meta">{hostOf(c.url)}</span>
                             </>
                           ) : (
                             <span>{c.title ?? c.fileId}</span>

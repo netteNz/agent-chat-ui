@@ -111,6 +111,7 @@ export function AgentChat({
           title={chat.headerTitle}
           running={chat.running}
           turns={chat.turns}
+          threadKey={chat.activeConvId}
           threadLoading={chat.threadLoading}
           threadError={chat.threadError}
           scrollRef={chat.scrollRef}

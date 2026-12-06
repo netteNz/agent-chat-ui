@@ -578,6 +578,47 @@ describe('AgentChat UX correctness', () => {
     await user.click(jump);
     expect(scroller.scrollTop).toBe(1000);
     expect(screen.queryByRole('button', { name: /Jump to latest/ })).not.toBeInTheDocument();
+
+    // Scrolled up again when the run finishes: the way back must not disappear with the run.
+    scroller.scrollTop = 100;
+    fireEvent.scroll(scroller);
+    act(() => run.finish());
+    await pane().findByRole('button', { name: 'Copy' });
+    expect(screen.getByRole('button', { name: /Jump to latest/ })).toBeInTheDocument();
+  });
+
+  it('opens the narrow-screen inspector as a modal dialog and returns focus on Esc', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime();
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    act(() => triggerResizeObserverWidth(800));
+
+    const opener = await screen.findByRole('button', { name: 'Show panel' });
+    await user.click(opener);
+    const sheet = await screen.findByRole('dialog', { name: 'Inspector' });
+    expect(sheet).toHaveAttribute('aria-modal', 'true');
+    expect(sheet).toHaveFocus();
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(opener).toHaveFocus();
+  });
+
+  it('announces only real run transitions, not conversation switches', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime({ conversations: [{ id: 'c_idle', title: 'Idle chat' }] });
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    const status = () => screen.getAllByRole('status').find((el) => el.className.includes('sr-only'))!;
+
+    const run = await startRun(fake, user, 'Go');
+    await waitFor(() => expect(status()).toHaveTextContent('Response started'));
+
+    // Switch to an idle conversation while the run continues: no "finished".
+    await user.click(screen.getByRole('button', { name: /Idle chat/ }));
+    expect(status()).toHaveTextContent('Response started');
+    expect(run.cancelled).toBe(false);
   });
 
   it('does not send on Enter while an IME composition is active', async () => {
