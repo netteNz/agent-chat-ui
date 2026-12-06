@@ -43,6 +43,8 @@ export interface ThreadPaneProps {
   /** Reader is parked at the bottom of the thread (drives the "Jump to latest" button). */
   atBottom: boolean;
   onJumpToLatest: () => void;
+  /** Called once on mount to restore the scroll position (the pane unmounts in fullscreen inspector). */
+  onThreadMount?: () => void;
   /** Narrow viewport (<900px): the layout switcher is hidden. */
   compact: boolean;
   taRef: React.RefObject<HTMLTextAreaElement | null>;
@@ -120,6 +122,7 @@ export function ThreadPane({
   onScroll,
   atBottom,
   onJumpToLatest,
+  onThreadMount,
   compact,
   taRef,
   draft,
@@ -164,7 +167,17 @@ export function ThreadPane({
   // Screen-reader status: announce the run starting and finishing, never individual tokens.
   // Keyed on the latest agent turn's identity within one thread, not on `running`: switching
   // between a busy and an idle conversation flips `running` without any run starting or ending.
-  const [announcement, setAnnouncement] = React.useState('');
+  // `n` re-keys the live-region node so a repeated message (two runs starting back to back
+  // in different threads) is a DOM change, and assistive tech announces it again.
+  // Mount-only on purpose: later renders are handled by the hook's own scroll effect.
+  const mountCb = React.useRef(onThreadMount);
+  React.useEffect(() => mountCb.current?.(), []);
+
+  const [announcement, setAnnouncement] = React.useState({ text: '', n: 0 });
+  const announce = React.useCallback(
+    (text: string) => setAnnouncement((a) => ({ text, n: a.n + 1 })),
+    [],
+  );
   const lastAgent = React.useMemo(
     () => [...turns].reverse().find((t): t is AgentTurn => t.role === 'agent'),
     [turns],
@@ -176,9 +189,9 @@ export function ThreadPane({
     const prev = seen.current;
     seen.current = { thread: threadKey, id: lastId, live: lastLive };
     if (prev.thread !== threadKey) return; // a different conversation: just re-baseline
-    if (lastId !== prev.id && lastLive) setAnnouncement('Response started');
-    else if (lastId === prev.id && prev.live && !lastLive) setAnnouncement('Response finished');
-  }, [threadKey, lastId, lastLive]);
+    if (lastId !== prev.id && lastLive) announce('Response started');
+    else if (lastId === prev.id && prev.live && !lastLive) announce('Response finished');
+  }, [threadKey, lastId, lastLive, announce]);
 
   // Radiogroup keyboard model: arrows move selection (and focus) between options.
   const onLayoutKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -194,7 +207,7 @@ export function ThreadPane({
   return (
     <main className="col-start-3 row-start-1 flex flex-col min-w-0 min-h-0 bg-surface-app">
       <div aria-live="polite" role="status" className="sr-only">
-        {announcement}
+        <span key={announcement.n}>{announcement.text}</span>
       </div>
       <PaneHeader
         actions={

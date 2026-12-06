@@ -138,10 +138,19 @@ const components: Components = {
   },
 };
 
-// The default transform strips every non-http(s)/mailto scheme. Re-allow exactly one extra
-// shape (obsidian://open with vault+file params); javascript:, data:, obsidian://new etc. stay dropped.
-const urlTransform = (url: string): string =>
-  isObsidianOpenUri(url) ? url : defaultUrlTransform(url);
+// react-markdown's default also lets irc:, ircs: and xmpp: through, which would hand model
+// output to external protocol handlers. Allow only http(s) and mailto (plus relative URLs),
+// and exactly one extra shape: obsidian://open with vault+file params.
+const ALLOWED_SCHEMES = new Set(['http', 'https', 'mailto']);
+const urlTransform = (url: string): string => {
+  // Same scheme detection as the default transform: a colon before any of / ? #.
+  const colon = url.indexOf(':');
+  const firstDelim = url.search(/[/?#]/);
+  if (colon === -1 || (firstDelim !== -1 && firstDelim < colon)) return defaultUrlTransform(url);
+  const scheme = url.slice(0, colon).toLowerCase();
+  if (scheme === 'obsidian') return isObsidianOpenUri(url) ? url : '';
+  return ALLOWED_SCHEMES.has(scheme) ? defaultUrlTransform(url) : '';
+};
 
 export const Markdown = React.memo(function Markdown({ children }: { children: string }) {
   return (

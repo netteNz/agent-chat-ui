@@ -127,7 +127,8 @@ export function applyEvent(turn: AgentTurn, ev: UiEvent): AgentTurn {
     case 'error':
       return { ...base, error: { message: ev.message, retryable: ev.retryable } };
     case 'done': {
-      const closed = ev.status === 'cancelled' || ev.status === 'failed';
+      // Any terminal status but completed (failed, cancelled, incomplete) can't finish a running tool.
+      const closed = ev.status !== 'completed';
       return {
         ...base,
         status: ev.status,

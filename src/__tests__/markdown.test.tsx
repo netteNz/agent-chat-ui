@@ -39,6 +39,17 @@ describe('Markdown (untrusted model output)', () => {
     expect(hrefs.filter((h) => h.startsWith('obsidian://'))).toEqual([ok.getAttribute('href')]);
     expect(hrefs.some((h) => /^javascript:/i.test(h))).toBe(false);
   });
+
+  it('drops schemes the default transform allows (irc, ircs, xmpp) but keeps http, mailto and relative', () => {
+    const { container } = render(
+      <Markdown>
+        {'[a](irc://x/y) [b](ircs://x/y) [c](xmpp:u@x) [d](https://ok.example/p) [e](mailto:u@x) [f](/rel/p?q=a:b)'}
+      </Markdown>,
+    );
+    const hrefs = [...container.querySelectorAll('a[href]')].map((a) => a.getAttribute('href'));
+    expect(hrefs.filter((h) => /^(ircs?|xmpp):/i.test(h ?? ''))).toEqual([]);
+    expect(hrefs).toEqual(expect.arrayContaining(['https://ok.example/p', 'mailto:u@x', '/rel/p?q=a:b']));
+  });
 });
 
 describe('isObsidianOpenUri', () => {

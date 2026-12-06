@@ -64,7 +64,9 @@ export function IconButton({
       disabled={disabled}
       style={{ width: size, height: size, ...style }}
       className={[
-        'flex-none flex items-center justify-center p-0',
+        // Inset ring by default: icon buttons sit in clipped rows (composer queue and toolbar,
+        // pane headers), where the global outset outline would be cut off.
+        'focus-inset flex-none flex items-center justify-center p-0',
         disabled ? 'cursor-default' : 'cursor-pointer',
         !isAccent && disabled ? 'opacity-45' : '',
         radiusClass,
