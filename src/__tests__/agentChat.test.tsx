@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { AgentChat } from '../features/agent-chat/AgentChat.tsx';
+import { mapItems } from '../features/agent-chat/runtime/mapItems.ts';
 import type { Turn } from '../features/agent-chat/types.ts';
 import { createFakeRuntime } from './fakeRuntime.ts';
 import { triggerResizeObserverWidth } from './setup.ts';
@@ -39,31 +40,89 @@ describe('AgentChat shell (layout)', () => {
     expect(screen.queryByText(/Northwind|Maya Reyes|analytics_prod/)).not.toBeInTheDocument();
 
     const root = container.firstElementChild as HTMLElement;
-    expect(root).toHaveAttribute('data-layout', 'chat-first');
+    expect(root).toHaveAttribute('data-layout', 'split');
     expect(screen.getByLabelText('Conversations')).toBeInTheDocument();
     expect(screen.getByLabelText('Inspector')).toBeInTheDocument();
 
     const layoutTabs = screen.getByRole('radiogroup', { name: 'Workspace layout' });
     await user.click(within(layoutTabs).getByRole('radio', { name: 'Artifact' }));
-    expect(root).toHaveAttribute('data-layout', 'artifact-first');
-    expect(window.location.search).toContain('layout=artifact-first');
+    expect(root).toHaveAttribute('data-layout', 'artifact');
+    expect(window.location.search).toContain('layout=artifact');
     expect(screen.queryByLabelText('Conversations')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Inspector')).toBeInTheDocument();
 
-    await user.click(within(layoutTabs).getByRole('radio', { name: 'Focus' }));
-    expect(root).toHaveAttribute('data-layout', 'focus');
-    expect(window.location.search).toContain('layout=focus');
+    await user.click(within(layoutTabs).getByRole('radio', { name: 'Chat' }));
+    expect(root).toHaveAttribute('data-layout', 'chat');
+    expect(window.location.search).toContain('layout=chat');
     expect(screen.getByLabelText('Conversations')).toBeInTheDocument();
     expect(screen.queryByLabelText('Inspector')).not.toBeInTheDocument();
   });
 
-  it('reads initial layout from ?layout= query param', async () => {
-    window.history.replaceState(null, '', '/?layout=focus');
+  it.each([
+    ['chat', 'chat'],
+    ['split', 'split'],
+    ['artifact', 'artifact'],
+    // Legacy names from old bookmarks.
+    ['focus', 'chat'],
+    ['chat-first', 'split'],
+    ['artifact-first', 'artifact'],
+  ])('reads initial layout ?layout=%s as %s', async (param, mode) => {
+    window.history.replaceState(null, '', `/?layout=${param}`);
     const { runtime } = createFakeRuntime();
     const { container } = render(<AgentChat runtime={runtime} />);
-    expect(container.firstElementChild).toHaveAttribute('data-layout', 'focus');
-    expect(screen.queryByLabelText('Inspector')).not.toBeInTheDocument();
+    expect(container.firstElementChild).toHaveAttribute('data-layout', mode);
+    expect(screen.queryByLabelText('Inspector') === null).toBe(mode === 'chat');
     await ready();
+  });
+
+  it('accepts legacy values on the layout prop', async () => {
+    const { runtime } = createFakeRuntime();
+    const { container } = render(<AgentChat runtime={runtime} layout="artifact-first" />);
+    expect(container.firstElementChild).toHaveAttribute('data-layout', 'artifact');
+    await ready();
+  });
+
+  it('derives the selection from the panel state instead of drifting', async () => {
+    window.history.replaceState(null, '', '/?layout=chat');
+    const user = userEvent.setup();
+    const { runtime } = createFakeRuntime();
+    const { container } = render(<AgentChat runtime={runtime} />);
+    await ready();
+    const root = container.firstElementChild as HTMLElement;
+    expect(screen.getByRole('radio', { name: 'Chat' })).toBeChecked();
+
+    // Opening the panel from the nav rail while in Chat selects Split.
+    await user.click(within(screen.getByRole('navigation', { name: 'Primary navigation' })).getByRole('button', { name: 'Trace' }));
+    expect(root).toHaveAttribute('data-layout', 'split');
+    expect(screen.getByRole('radio', { name: 'Split' })).toBeChecked();
+    // The URL follows the panel too, not only switcher clicks.
+    expect(window.location.search).toContain('layout=split');
+
+    // Closing it with the inspector's X goes back to Chat.
+    await user.click(screen.getByRole('button', { name: 'Close panel' }));
+    expect(root).toHaveAttribute('data-layout', 'chat');
+    expect(screen.getByRole('radio', { name: 'Chat' })).toBeChecked();
+    expect(window.location.search).toContain('layout=chat');
+  });
+
+  it('leaves ?layout= alone on load, including legacy values', async () => {
+    window.history.replaceState(null, '', '/?layout=focus');
+    const { runtime } = createFakeRuntime();
+    render(<AgentChat runtime={runtime} />);
+    await ready();
+    expect(window.location.search).toBe('?layout=focus');
+  });
+
+  it('marks the selected layout neutrally (no accent fill) and gives each option a tooltip', async () => {
+    const { runtime } = createFakeRuntime();
+    render(<AgentChat runtime={runtime} />);
+    await ready();
+    const selected = screen.getByRole('radio', { name: 'Split' });
+    expect(selected.className).not.toMatch(/bg-accent/);
+    expect(selected).toHaveAttribute('title', 'Conversation with the side panel');
+    expect(screen.getByRole('radio', { name: 'Chat' })).toHaveAttribute('title', 'Conversation only');
+    // The separate panel toggle only exists at compact widths.
+    expect(screen.queryByRole('button', { name: /^(Show|Hide) panel$/ })).not.toBeInTheDocument();
   });
 
   it('auto-collapses history (<1200px) and inspector (<1000px) via ResizeObserver unless user overrides', async () => {
@@ -132,6 +191,34 @@ describe('AgentChat history', () => {
     expect(screen.queryByText(/EMEA/)).not.toBeInTheDocument();
   });
 
+  it('shows honest states for a reloaded turn: no invented timing in the thread or the trace', async () => {
+    const user = userEvent.setup();
+    const reloaded = mapItems([
+      { id: 'm1', type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Hi' }] },
+      { id: 'r1', type: 'reasoning', summary: [{ text: 'thinking it over' }] },
+      { id: 'f1', type: 'function_call', call_id: 'call_1', name: 'lookup', arguments: '{}' },
+      { id: 'fo1', type: 'function_call_output', call_id: 'call_1', output: '42' },
+      { id: 'm2', type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Done.' }] },
+    ]);
+    const fake = createFakeRuntime({
+      conversations: [{ id: 'conv_1', title: 'Old chat', createdAt: Date.now() / 1000 }],
+      threads: { conv_1: reloaded },
+    });
+    render(<AgentChat runtime={fake.runtime} />);
+    await user.click(await screen.findByRole('button', { name: /Old chat/ }));
+
+    expect(await pane().findByRole('button', { name: 'Thought' })).toBeInTheDocument();
+    expect(pane().queryByText(/Thought for/)).not.toBeInTheDocument();
+
+    await user.click(within(screen.getByRole('navigation', { name: 'Primary navigation' })).getByRole('button', { name: 'Trace' }));
+    const inspector = screen.getByLabelText('Inspector');
+    expect(within(inspector).getByRole('tab', { name: /^Trace$/ })).toBeInTheDocument(); // no count tag
+    expect(within(inspector).getByText("Timing and usage aren't kept for reloaded turns.")).toBeInTheDocument();
+    expect(within(inspector).queryByText('pending')).not.toBeInTheDocument();
+    expect(within(inspector).queryByText(/0\.0s/)).not.toBeInTheDocument();
+    expect(within(inspector).getByText('lookup')).toBeInTheDocument();
+  });
+
   it('reattaches to an in-flight run after reload and replays its log', async () => {
     const user = userEvent.setup();
     const fake = createFakeRuntime({
@@ -185,7 +272,7 @@ describe('AgentChat streaming turns', () => {
   it('renders tool done and failed states, and links Open in trace to the span', async () => {
     const user = userEvent.setup();
     const fake = createFakeRuntime();
-    render(<AgentChat runtime={fake.runtime} layout="focus" />);
+    render(<AgentChat runtime={fake.runtime} layout="chat" />);
     await ready();
     const run = await startRun(fake, user, 'Use tools');
 
@@ -431,7 +518,7 @@ describe('AgentChat inspector and files', () => {
   it('opens an answer in the Artifact tab and lists citations', async () => {
     const user = userEvent.setup();
     const fake = createFakeRuntime();
-    render(<AgentChat runtime={fake.runtime} layout="focus" />);
+    render(<AgentChat runtime={fake.runtime} layout="chat" />);
     await ready();
     const run = await startRun(fake, user, 'Summarize');
     act(() => {
@@ -455,7 +542,7 @@ describe('AgentChat inspector and files', () => {
   it('renders vault citations as Open in Obsidian pills and external ones with their host', async () => {
     const user = userEvent.setup();
     const fake = createFakeRuntime();
-    render(<AgentChat runtime={fake.runtime} layout="focus" />);
+    render(<AgentChat runtime={fake.runtime} layout="chat" />);
     await ready();
     const run = await startRun(fake, user, 'Notes?');
     act(() => {
@@ -696,11 +783,13 @@ describe('AgentChat UX correctness', () => {
     const { runtime } = createFakeRuntime();
     render(<AgentChat runtime={runtime} />);
     await ready();
-    const chat = screen.getByRole('radio', { name: 'Chat' });
-    expect(chat).toBeChecked();
-    chat.focus();
+    const split = screen.getByRole('radio', { name: 'Split' });
+    expect(split).toBeChecked();
+    split.focus();
     await user.keyboard('{ArrowRight}');
     expect(screen.getByRole('radio', { name: 'Artifact' })).toBeChecked();
+    await user.keyboard('{ArrowRight}'); // wraps around
+    expect(screen.getByRole('radio', { name: 'Chat' })).toBeChecked();
   });
 });
 

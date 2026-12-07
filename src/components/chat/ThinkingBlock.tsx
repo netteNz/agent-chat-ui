@@ -5,7 +5,7 @@ import { Icon } from '../core/Icon.tsx';
 export interface ThinkingBlockProps {
   /** Streaming: spinner + auto-expanded; collapses when live turns false. */
   live?: boolean;
-  /** e.g. "6s" → "Thought for 6s". */
+  /** e.g. "6s" → "Thought for 6s". Omitted (reloaded turns) → "Thought". */
   duration?: string;
   children?: React.ReactNode;
   defaultOpen?: boolean;
@@ -54,7 +54,7 @@ export function ThinkingBlock({
         ) : (
           <Icon name="brain" size={14} />
         )}
-        <span>{live ? 'Thinking' : `Thought for ${duration || ''}`}</span>
+        <span>{live ? 'Thinking' : duration ? `Thought for ${duration}` : 'Thought'}</span>
         <Icon
           name="chevron-right"
           size={14}

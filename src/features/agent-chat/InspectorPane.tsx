@@ -11,7 +11,7 @@ import { SectionLabel } from '../../components/panes/ConversationItem.tsx';
 import { FileRow } from '../../components/panes/FileRow.tsx';
 import { PaneHeader } from '../../components/panes/PaneHeader.tsx';
 import { TraceSpan } from '../../components/panes/TraceSpan.tsx';
-import type { AgentTurn, AttachedFile, InspectorTab } from './types.ts';
+import { isActive, isUntimed, type AgentTurn, type AttachedFile, type InspectorTab } from './types.ts';
 
 export interface InspectorPaneProps {
   /** Render as a right-edge sheet over the thread (narrow viewports) instead of a grid column. */
@@ -39,7 +39,8 @@ interface SpanData {
   kind: 'tool' | 'model';
   target: string;
   start: number;
-  duration: number;
+  /** Undefined for untimed (reloaded) turns. */
+  duration?: number;
   input?: string;
   output?: string;
 }
@@ -56,6 +57,22 @@ const clock = (sec?: number): string =>
 
 /** Build trace spans from server timestamps (no per-item times upstream; backend stamps `at`). */
 function buildSpans(turn: AgentTurn): { spans: SpanData[]; total: number } {
+  // Reloaded turns have no timestamps at all: list the tool calls (real data) with no
+  // durations, and skip the reasoning/message spans, which exist only as timed intervals.
+  if (isUntimed(turn)) {
+    return {
+      total: 0,
+      spans: turn.tools.map((t) => ({
+        id: t.id,
+        name: t.name,
+        kind: 'tool' as const,
+        target: t.server ?? t.kind,
+        start: 0,
+        input: formatValue(t.args) || undefined,
+        output: formatValue(t.error ?? t.output) || undefined,
+      })),
+    };
+  }
   const t0 = turn.startedAt ?? 0;
   const end = turn.endedAt ?? turn.tools.reduce((m, t) => Math.max(m, t.endedAt ?? t.startedAt ?? 0), t0);
   const total = Math.max(end - t0, 0.1);
@@ -130,12 +147,13 @@ export function InspectorPane({
   onUpload,
 }: InspectorPaneProps) {
   const trace = traceTurn ? buildSpans(traceTurn) : null;
+  const untimed = traceTurn ? isUntimed(traceTurn) : false;
   const fq = fileSearch.trim().toLowerCase();
   const shownFiles = files.filter((f) => !fq || f.filename.toLowerCase().includes(fq));
 
   const tabs = [
     { value: 'artifact', label: 'Artifact', icon: 'layout-dashboard' },
-    { value: 'trace', label: 'Trace', icon: 'list-tree', count: trace ? String(trace.spans.length) : undefined },
+    { value: 'trace', label: 'Trace', icon: 'list-tree', count: trace && !untimed ? String(trace.spans.length) : undefined },
     { value: 'files', label: 'Files', icon: 'database', count: files.length ? String(files.length) : undefined },
   ];
 
@@ -304,7 +322,10 @@ export function InspectorPane({
                 <div className="flex items-center gap-x-3 gap-y-1 text-meta text-text-muted flex-wrap">
                   <span className="text-fg-2 capitalize">{traceTurn.status.replace('_', ' ')}</span>
                   {traceTurn.startedAt != null && <span>Started {clock(traceTurn.startedAt)}</span>}
-                  <span className="text-fg-5">{traceTurn.runId ?? 'pending'}</span>
+                  {/* "pending" only while a live run hasn't been assigned an id yet. */}
+                  {(traceTurn.runId ?? (isActive(traceTurn) ? 'pending' : null)) && (
+                    <span className="text-fg-5">{traceTurn.runId ?? 'pending'}</span>
+                  )}
                 </div>
 
                 {/* Gap-on-rule 4-tile trace summary grid */}
@@ -321,13 +342,16 @@ export function InspectorPane({
                     </div>
                   ))}
                 </div>
+                {untimed && <p className="m-0 text-ui text-text-muted">Timing and usage aren't kept for reloaded turns.</p>}
               </div>
 
-              <div className="flex justify-between px-5 pt-[10px] pb-1 text-meta text-text-faint tabular-nums">
-                {[0, 0.25, 0.5, 0.75, 1].map((f) => (
-                  <span key={f}>{(trace.total * f).toFixed(1)}s</span>
-                ))}
-              </div>
+              {!untimed && (
+                <div className="flex justify-between px-5 pt-[10px] pb-1 text-meta text-text-faint tabular-nums">
+                  {[0, 0.25, 0.5, 0.75, 1].map((f) => (
+                    <span key={f}>{(trace.total * f).toFixed(1)}s</span>
+                  ))}
+                </div>
+              )}
 
               {trace.spans.length === 0 && <Empty>No steps recorded for this run.</Empty>}
               {trace.spans.map((span) => {
@@ -340,7 +364,7 @@ export function InspectorPane({
                     target={span.target}
                     start={span.start}
                     duration={span.duration}
-                    total={trace.total}
+                    total={untimed ? undefined : trace.total}
                     input={span.input}
                     output={span.output}
                     open={!!openKeys[key]}

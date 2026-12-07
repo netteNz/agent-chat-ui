@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { mapItems } from '../features/agent-chat/runtime/mapItems.ts';
 import { applyEvent, newAgentTurn } from '../features/agent-chat/state/reducer.ts';
 import type { UiEvent } from '../features/agent-chat/runtime/events.ts';
+import { isUntimed } from '../features/agent-chat/types.ts';
 
 const at = (seq: number) => ({ seq, at: 100 + seq });
 const fold = (events: UiEvent[]) =>
@@ -76,6 +77,27 @@ describe('applyEvent', () => {
       { ...at(2), type: 'citation', url: 'https://a.invalid', title: 'A' },
     ]);
     expect(t.citations).toHaveLength(1);
+  });
+});
+
+describe('isUntimed', () => {
+  it('is true for a turn rebuilt from history', () => {
+    const turns = mapItems([
+      { id: 'm1', type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Hi' }] },
+      { id: 'm2', type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Yo' }] },
+    ]);
+    const a = turns[1]!;
+    if (a.role !== 'agent') throw new Error('expected agent turn');
+    expect(isUntimed(a)).toBe(true);
+  });
+
+  it('is false for live turns, including ones closed client-side through done', () => {
+    const live = newAgentTurn('t', '00:00');
+    expect(isUntimed(live)).toBe(false); // streaming
+    for (const status of ['completed', 'failed', 'cancelled'] as const) {
+      const done = applyEvent(live, { type: 'done', status, seq: 1, at: 100 } as UiEvent);
+      expect(isUntimed(done)).toBe(false);
+    }
   });
 });
 

@@ -10,10 +10,10 @@ export interface TraceSpanProps {
   target?: string;
   /** Seconds from run start. */
   start?: number;
-  /** Seconds. */
-  duration: number;
+  /** Seconds. Omit when timing is unknown (reloaded turns): no duration text and no bar. */
+  duration?: number;
   /** Total run length in seconds — scales the waterfall bar. */
-  total: number;
+  total?: number;
   input?: string;
   output?: string;
   defaultOpen?: boolean;
@@ -47,7 +47,8 @@ export function TraceSpan({
     }
   };
 
-  const safeTotal = total > 0 ? total : 1;
+  const timed = duration != null;
+  const safeTotal = total != null && total > 0 ? total : 1;
 
   return (
     <div
@@ -78,10 +79,13 @@ export function TraceSpan({
           <span className="flex-1 min-w-0 text-meta text-text-label truncate">
             {target}
           </span>
-          <span className="text-meta text-fg-3 tabular-nums">
-            {duration.toFixed(1)}s
-          </span>
+          {timed && (
+            <span className="text-meta text-fg-3 tabular-nums">
+              {duration.toFixed(1)}s
+            </span>
+          )}
         </span>
+        {timed && (
         <span className="w-full h-[6px] rounded-[3px] overflow-hidden bg-chart-track relative block">
           <span
             style={{
@@ -94,6 +98,7 @@ export function TraceSpan({
             ].join(' ')}
           />
         </span>
+        )}
       </button>
       <Collapse open={isOpen && !!(input || output)}>
         <div className="px-5 pb-[14px] flex flex-col gap-2">
