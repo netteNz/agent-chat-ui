@@ -13,10 +13,10 @@ import type { AgentInfo } from './runtime/api.ts';
 import type { PopoverMenuItem, PopoverMode } from './state/useAgentChat.ts';
 import { isActive, type AgentTurn, type LayoutMode, type QueueItem, type Turn } from './types.ts';
 
-const LAYOUT_OPTIONS: { value: LayoutMode; label: string }[] = [
-  { value: 'chat-first', label: 'Chat' },
-  { value: 'artifact-first', label: 'Artifact' },
-  { value: 'focus', label: 'Focus' },
+const LAYOUT_OPTIONS: { value: LayoutMode; label: string; hint: string }[] = [
+  { value: 'chat', label: 'Chat', hint: 'Conversation only' },
+  { value: 'split', label: 'Split', hint: 'Conversation with the side panel' },
+  { value: 'artifact', label: 'Artifact', hint: 'Give the side panel most of the width' },
 ];
 
 const MENU_ID = 'composer-menu';
@@ -45,7 +45,7 @@ export interface ThreadPaneProps {
   onJumpToLatest: () => void;
   /** Called once on mount to restore the scroll position (the pane unmounts in fullscreen inspector). */
   onThreadMount?: () => void;
-  /** Narrow viewport (<900px): the layout switcher is hidden. */
+  /** Narrow viewport (<900px): the layout switcher is hidden and the panel toggle takes its place. */
   compact: boolean;
   taRef: React.RefObject<HTMLTextAreaElement | null>;
   draft: string;
@@ -155,8 +155,8 @@ export function ThreadPane({
   onRetryTurn,
   onStarter,
 }: ThreadPaneProps) {
-  const squeezed = layout === 'artifact-first' && inspOpen;
-  const threadMax = layout === 'focus' || !inspOpen ? 'var(--thread-max)' : '100%';
+  const squeezed = layout === 'artifact' && inspOpen;
+  const threadMax = !inspOpen ? 'var(--thread-max)' : '100%';
   // The turn content column; its width decides whether the ledger gutter or the inline line is used.
   const threadRef = React.useRef<HTMLDivElement | null>(null);
   const narrowThread = useNarrow(threadRef, 640);
@@ -217,7 +217,8 @@ export function ThreadPane({
               role="radiogroup"
               aria-label="Workspace layout"
               onKeyDown={onLayoutKeyDown}
-              className="flex gap-[1px] bg-border border border-border rounded-md overflow-hidden"
+              // h-8 matches IconButton's default 32px so the header row lines up.
+              className="flex h-8 gap-[1px] bg-border border border-border rounded-md overflow-hidden"
             >
               {LAYOUT_OPTIONS.map((opt) => {
                 const active = opt.value === layout;
@@ -228,13 +229,16 @@ export function ThreadPane({
                     role="radio"
                     aria-checked={active}
                     data-layout-option={opt.value}
+                    // Native tooltip, same mechanism as IconButton.
+                    title={opt.hint}
                     // Roving tabindex: one tab stop for the group, arrows move within it.
                     tabIndex={active ? 0 : -1}
                     onClick={() => onLayoutChange(opt.value)}
                     className={[
-                      'focus-inset h-[26px] px-[7px] border-0 font-sans text-meta font-semibold cursor-pointer transition-colors duration-(--dur-fast)',
+                      'focus-inset h-full px-[10px] border-0 font-sans text-meta font-semibold cursor-pointer transition-colors duration-(--dur-fast)',
+                      // Selected is a neutral raised surface (same as IconButton active); the accent is not for selection.
                       active
-                        ? 'bg-accent text-text-on-accent'
+                        ? 'bg-surface-active text-fg-1'
                         : 'bg-surface-pane text-fg-3 hover:bg-surface-hover hover:text-fg-1',
                     ].join(' ')}
                   >
@@ -245,12 +249,15 @@ export function ThreadPane({
             </div>
             )}
 
-            <IconButton
-              icon="panel-right"
-              label={inspOpen ? 'Hide panel' : 'Show panel'}
-              active={inspOpen}
-              onClick={onToggleInsp}
-            />
+            {/* The switcher owns the panel on wide layouts; compact has no switcher, so keep the toggle. */}
+            {compact && (
+              <IconButton
+                icon="panel-right"
+                label={inspOpen ? 'Hide panel' : 'Show panel'}
+                active={inspOpen}
+                onClick={onToggleInsp}
+              />
+            )}
           </>
         }
       >

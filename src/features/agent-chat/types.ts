@@ -1,7 +1,10 @@
 import type { ContextRef } from '../../components/chat/UserMessage.tsx';
 import type { ToolKind } from './runtime/events.ts';
 
-export type LayoutMode = 'chat-first' | 'artifact-first' | 'focus';
+/** chat: panel closed. split: panel at its normal width. artifact: panel gets most of the width. */
+export type LayoutMode = 'chat' | 'split' | 'artifact';
+/** Pre-rename names still accepted from `?layout=` and the `layout` prop. */
+export type LegacyLayoutMode = 'chat-first' | 'artifact-first' | 'focus';
 export type InspectorTab = 'artifact' | 'trace' | 'files';
 
 export interface AttachedFile {
@@ -87,6 +90,17 @@ export type Turn = UserTurn | AgentTurn;
 
 export const isActive = (t: AgentTurn): boolean =>
   t.status === 'streaming' || t.status === 'awaiting_approval';
+
+/**
+ * True for a finished turn rebuilt from conversation history (`mapItems`): Foundry items carry no
+ * timestamps, usage or run id, so there is no timing to show.
+ *
+ * Invariant: every client-side terminal transition (closeFailed, failTurn, stop) goes through
+ * `applyEvent(done)`, which stamps `startedAt`. So `completed && startedAt == null` can only be a
+ * history turn. `runId` and `error` can't be used instead: a failed live turn also lacks a runId
+ * when the POST never returned, and history turns can't carry an error at all.
+ */
+export const isUntimed = (t: AgentTurn): boolean => t.status === 'completed' && t.startedAt == null;
 
 export interface QueueItem {
   id: string;

@@ -5,10 +5,11 @@ import { NavRail } from './NavRail.tsx';
 import type { AgentRuntime } from './runtime/adapter.ts';
 import { useAgentChat } from './state/useAgentChat.ts';
 import { ThreadPane } from './ThreadPane.tsx';
-import type { LayoutMode } from './types.ts';
+import type { LayoutMode, LegacyLayoutMode } from './types.ts';
 
 export interface AgentChatProps {
-  layout?: LayoutMode;
+  /** Legacy names (chat-first, artifact-first, focus) are still accepted. */
+  layout?: LayoutMode | LegacyLayoutMode;
   frameHeight?: string;
   /** Backend adapter; defaults to the HTTP runtime (tests inject a fake). */
   runtime?: AgentRuntime;
@@ -46,9 +47,9 @@ export function AgentChat({
     ? `var(--rail-w) ${histWidth} minmax(0,1fr) 0px`
     : chat.inspFullscreen && chat.effectiveInspOpen
       ? 'var(--rail-w) 0px 0px minmax(0,1fr)'
-      : chat.layout === 'artifact-first'
-        ? `var(--rail-w) ${histWidth} ${chat.effectiveInspOpen ? 'var(--thread-w-narrow)' : 'minmax(0,1fr)'} ${chat.effectiveInspOpen ? 'minmax(0,1fr)' : '0px'}`
-        : `var(--rail-w) ${histWidth} minmax(0,1fr) ${chat.effectiveInspOpen ? (chat.layout === 'focus' ? 'var(--inspector-w-focus)' : 'var(--inspector-w)') : '0px'}`;
+      : chat.layout === 'artifact'
+        ? `var(--rail-w) ${histWidth} var(--thread-w-narrow) minmax(0,1fr)`
+        : `var(--rail-w) ${histWidth} minmax(0,1fr) ${chat.layout === 'split' ? 'var(--inspector-w)' : '0px'}`;
 
   return (
     <div

@@ -153,6 +153,19 @@ describe('Design System Components', () => {
     expect(screen.getByText('Checking fiscal calendar.')).toBeInTheDocument();
   });
 
+  it('ThinkingBlock without a duration reads "Thought", not "Thought for"', () => {
+    render(<ThinkingBlock live={false}>Reloaded summary.</ThinkingBlock>);
+    expect(screen.getByText('Thought')).toBeInTheDocument();
+    expect(screen.queryByText(/Thought for/)).not.toBeInTheDocument();
+  });
+
+  it('TraceSpan without a duration renders no figure and no bar', () => {
+    const { container } = render(<TraceSpan name="lookup" kind="tool" target="docs" />);
+    expect(screen.getByText('lookup')).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/\d+\.\ds/);
+    expect(container.querySelector('.bg-chart-track')).toBeNull();
+  });
+
   it('ToolCallGroup expands row details and triggers Open in trace', async () => {
     const user = userEvent.setup();
     const onOpenTrace = vi.fn();

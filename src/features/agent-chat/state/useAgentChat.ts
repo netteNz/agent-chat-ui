@@ -9,13 +9,24 @@ import type {
   ConversationSection,
   InspectorTab,
   LayoutMode,
+  LegacyLayoutMode,
   QueueItem,
   Turn,
 } from '../types.ts';
 import { isActive } from '../types.ts';
 import { applyEvent, newAgentTurn } from './reducer.ts';
 
-const VALID_LAYOUTS: readonly LayoutMode[] = ['chat-first', 'artifact-first', 'focus'];
+/** Accepted layout names -> current mode. Legacy names keep old bookmarks and `layout` props working. */
+const LAYOUT_ALIASES: Record<string, LayoutMode> = {
+  chat: 'chat',
+  split: 'split',
+  artifact: 'artifact',
+  focus: 'chat',
+  'chat-first': 'split',
+  'artifact-first': 'artifact',
+};
+const parseLayout = (v: string | null | undefined): LayoutMode | null =>
+  (v != null && Object.hasOwn(LAYOUT_ALIASES, v) ? LAYOUT_ALIASES[v] : null) ?? null;
 /** Distance from the bottom (px) within which the thread still counts as "at the bottom". */
 const STICKY_PX = 48;
 
@@ -35,10 +46,8 @@ let defaultRuntime: AgentRuntime | undefined;
 const getDefaultRuntime = () => (defaultRuntime ??= createHttpRuntime());
 
 function readLayoutFromLocation(): LayoutMode {
-  if (typeof window === 'undefined') return 'chat-first';
-  const param = new URLSearchParams(window.location.search).get('layout');
-  if (param && (VALID_LAYOUTS as readonly string[]).includes(param)) return param as LayoutMode;
-  return 'chat-first';
+  if (typeof window === 'undefined') return 'split';
+  return parseLayout(new URLSearchParams(window.location.search).get('layout')) ?? 'split';
 }
 
 function formatNow(): string {
@@ -62,7 +71,7 @@ export interface PopoverMenuItem extends CommandItem {
 }
 
 export interface UseAgentChatOptions {
-  layout?: LayoutMode;
+  layout?: LayoutMode | LegacyLayoutMode;
   runtime?: AgentRuntime;
 }
 
@@ -70,14 +79,18 @@ export function useAgentChat({
   layout: controlledLayout,
   runtime = getDefaultRuntime(),
 }: UseAgentChatOptions = {}) {
-  const [layout, setLayoutState] = React.useState<LayoutMode>(
-    () => controlledLayout ?? readLayoutFromLocation(),
+  // Resolved once for the initial state; the controlled-prop effect below handles later changes.
+  const [initialLayout] = React.useState<LayoutMode>(
+    () => parseLayout(controlledLayout) ?? readLayoutFromLocation(),
   );
+  // The panel's last width mode. The visible layout is derived from this plus whether the
+  // panel is actually open (see `layout` below), so it can't drift from what's on screen.
+  const [panelWide, setPanelWide] = React.useState<boolean>(initialLayout === 'artifact');
 
   // Explicit user toggle flags (histUser / inspUser) override automatic ResizeObserver
   // collapse below 1200px / 1000px so manually opening a drawer on a narrow viewport sticks.
-  const [histOpen, setHistOpenState] = React.useState<boolean>(() => layout !== 'artifact-first');
-  const [inspOpen, setInspOpenState] = React.useState<boolean>(() => layout !== 'focus');
+  const [histOpen, setHistOpenState] = React.useState<boolean>(initialLayout !== 'artifact');
+  const [inspOpen, setInspOpenState] = React.useState<boolean>(initialLayout !== 'chat');
   const [histUserOverride, setHistUserOverride] = React.useState<boolean>(false);
   const [inspUserOverride, setInspUserOverride] = React.useState<boolean>(false);
   const [rootWidth, setRootWidth] = React.useState<number>(0);
@@ -142,29 +155,42 @@ export function useAgentChat({
 
   // Sync external layout prop if provided
   React.useEffect(() => {
-    if (!controlledLayout) return;
-    setLayoutState(controlledLayout);
-    setHistOpenState(controlledLayout !== 'artifact-first');
-    setInspOpenState(controlledLayout !== 'focus');
+    const mode = parseLayout(controlledLayout);
+    if (!mode) return;
+    setPanelWide(mode === 'artifact');
+    setHistOpenState(mode !== 'artifact');
+    setInspOpenState(mode !== 'chat');
     setHistUserOverride(false);
     setInspUserOverride(false);
     setInspFullscreen(false);
   }, [controlledLayout]);
 
   const setLayoutMode = React.useCallback((nextLayout: LayoutMode) => {
-    setLayoutState(nextLayout);
-    setHistOpenState(nextLayout !== 'artifact-first');
-    setInspOpenState(nextLayout !== 'focus');
+    setPanelWide(nextLayout === 'artifact');
+    setHistOpenState(nextLayout !== 'artifact');
+    // Inline (not setInspOpen, declared below): choosing split/artifact in the 900-1000px band
+    // must set the user override, or effectiveInspOpen stays false and nothing visibly happens.
+    setInspOpenState(nextLayout !== 'chat');
+    setInspUserOverride(nextLayout !== 'chat');
     setHistUserOverride(false);
-    setInspUserOverride(false);
     setInspFullscreen(false);
-
-    if (typeof window !== 'undefined') {
-      const url = new URL(window.location.href);
-      url.searchParams.set('layout', nextLayout);
-      window.history.replaceState(null, '', url.toString());
-    }
   }, []);
+
+  // Keep ?layout= in step with the panel however it was opened or closed (switcher, NavRail,
+  // "Open in artifact", the inspector's X). Uses the stored intent, not effectiveInspOpen, so an
+  // automatic collapse on a narrow window doesn't overwrite the user's choice. Writes only on a
+  // change (not on mount, StrictMode double-run included), so loading the app leaves the URL alone.
+  const urlLayout: LayoutMode = !inspOpen ? 'chat' : panelWide ? 'artifact' : 'split';
+  const lastUrlLayout = React.useRef(urlLayout);
+  React.useEffect(() => {
+    if (lastUrlLayout.current === urlLayout) return;
+    lastUrlLayout.current = urlLayout;
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('layout') === urlLayout) return;
+    url.searchParams.set('layout', urlLayout);
+    window.history.replaceState(null, '', url.toString());
+  }, [urlLayout]);
 
   // Measure root container width via ResizeObserver to drive responsive pane collapse
   React.useEffect(() => {
@@ -272,6 +298,10 @@ export function useAgentChat({
   const compact = rootWidth > 0 && rootWidth < 900;
   const effectiveHistOpen = histOpen && (rootWidth === 0 || rootWidth >= 1200 || histUserOverride);
   const effectiveInspOpen = inspOpen && (rootWidth === 0 || rootWidth >= 1000 || inspUserOverride);
+
+  // Derived, never stored: whatever opens or closes the panel (NavRail, "Open in artifact",
+  // the inspector's X) is reflected here, so the switcher selection always matches the screen.
+  const layout: LayoutMode = !effectiveInspOpen ? 'chat' : panelWide ? 'artifact' : 'split';
 
   const setHistOpen = React.useCallback((next: boolean) => {
     setHistOpenState(next);
