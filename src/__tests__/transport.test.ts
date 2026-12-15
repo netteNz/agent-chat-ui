@@ -140,4 +140,161 @@ describe('subscribeRun', () => {
     // No EventSource ctor provided and none global in jsdom -> polling immediately.
     expect(onError).toHaveBeenCalledOnce();
   });
+
+  describe('unknown and malformed events', () => {
+    it('skips them on SSE but still advances the cursor', () => {
+      const seen: number[] = [];
+      subscribeRun({ ...base, onEvent: (e) => seen.push(e.seq) });
+      const es = last();
+      es.open();
+      es.emit('text_delta', text(1));
+      es.emit('text_delta', { seq: 2, at: 0, type: 'from_the_future', x: 1 });
+      es.emit('text_delta', { seq: 3, at: 0, type: 'text_delta' }); // malformed known event
+      es.emit('text_delta', text(4));
+      expect(seen).toEqual([1, 4]);
+      es.error(true);
+      vi.advanceTimersByTime(1000);
+      expect(last().url).toBe('/api/runs/run_1/events?after=4');
+    });
+
+    it('skips them while polling, advances the cursor, and never refetches them', async () => {
+      const seen: number[] = [];
+      const poll = vi
+        .fn<(id: string, after: number, s: AbortSignal) => Promise<PollResult>>()
+        .mockResolvedValueOnce({
+          events: [text(1), { seq: 2, at: 0, type: 'from_the_future' }, { seq: 3, type: 'text_delta' }, 'junk', null],
+          done: false,
+        })
+        .mockResolvedValueOnce({ events: [{ seq: 5, at: 0, type: 'from_the_future' }], done: false })
+        .mockResolvedValueOnce({ events: [done(6)], done: true });
+      const onEnd = vi.fn();
+      subscribeRun({ runId: 'run_1', baseUrl: '/api', eventSource: undefined, poll, onEvent: (e) => seen.push(e.seq), onEnd });
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(1000);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(poll.mock.calls.map((c) => c[1])).toEqual([0, 3, 5]);
+      expect(seen).toEqual([1, 6]);
+      expect(onEnd).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe('polling failures', () => {
+    const pollOpts = { runId: 'run_1', baseUrl: '/api', eventSource: undefined } as const;
+    const refused = () => new TypeError('Failed to fetch');
+    const http = (status: number) => Object.assign(new Error(`HTTP ${status}`), { status });
+
+    it('survives about a minute of unreachable backend, then resumes from the last seq', async () => {
+      const seen: number[] = [];
+      let up = false;
+      const poll = vi.fn<(id: string, after: number, s: AbortSignal) => Promise<PollResult>>(async (_id, after) => {
+        if (!up) throw refused();
+        return after === 0 ? { events: [text(1)], done: false } : { events: [done(2)], done: true };
+      });
+      const onError = vi.fn();
+      const onEnd = vi.fn();
+      subscribeRun({ ...pollOpts, poll, onEvent: (e) => seen.push(e.seq), onError, onEnd });
+      await vi.advanceTimersByTimeAsync(55_000);
+      expect(onError).not.toHaveBeenCalled();
+      expect(poll.mock.calls.length).toBeGreaterThan(8); // retrying with backoff, not once
+      up = true;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(seen).toEqual([1, 2]);
+      expect(onEnd).toHaveBeenCalledOnce();
+      expect(onError).not.toHaveBeenCalled();
+    });
+
+    it.each([502, 503, 504])('treats a proxy %i like an unreachable backend', async (status) => {
+      const poll = vi.fn().mockRejectedValue(http(status));
+      const onError = vi.fn();
+      subscribeRun({ ...pollOpts, poll, onEvent: () => {}, onError });
+      await vi.advanceTimersByTimeAsync(50_000);
+      expect(onError).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(onError).toHaveBeenCalledOnce(); // gives up once the outage budget is spent
+    });
+
+    it('survives a poll response whose event list is malformed', async () => {
+      const poll = vi
+        .fn<(id: string, after: number, s: AbortSignal) => Promise<PollResult>>()
+        .mockResolvedValueOnce({ done: false } as unknown as PollResult)
+        .mockResolvedValue({ events: [done(1)], done: true });
+      const onEnd = vi.fn();
+      subscribeRun({ ...pollOpts, poll, onEvent: () => {}, onEnd });
+      await vi.advanceTimersByTimeAsync(1_500); // normal idle backoff, not the outage one (2 s)
+      expect(onEnd).toHaveBeenCalledOnce();
+    });
+
+    it('does not count time asleep against the outage budget', async () => {
+      const poll = vi
+        .fn<(id: string, after: number, s: AbortSignal) => Promise<PollResult>>()
+        .mockRejectedValueOnce(refused()) // network drops as the laptop goes to sleep
+        .mockRejectedValueOnce(refused()) // first request after waking, Wi-Fi not back yet
+        .mockResolvedValue({ events: [done(1)], done: true });
+      const onError = vi.fn();
+      const onEnd = vi.fn();
+      subscribeRun({ ...pollOpts, poll, onEvent: () => {}, onError, onEnd });
+      await vi.advanceTimersByTimeAsync(0);
+      vi.setSystemTime(Date.now() + 8 * 3600_000);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(onError).not.toHaveBeenCalled();
+      expect(onEnd).toHaveBeenCalledOnce();
+    });
+
+    it('restarts the outage budget after a successful poll', async () => {
+      let n = 0;
+      const poll = vi.fn(async () => {
+        n += 1;
+        if (n === 12) return { events: [], done: false };
+        if (n < 24) throw refused();
+        return { events: [done(1)], done: true };
+      });
+      const onError = vi.fn();
+      const onEnd = vi.fn();
+      subscribeRun({ ...pollOpts, poll, onEvent: () => {}, onError, onEnd });
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(onError).not.toHaveBeenCalled();
+      expect(onEnd).toHaveBeenCalledOnce();
+    });
+
+    it.each([401, 403, 404])('treats %i as definitive: no retry', async (status) => {
+      const poll = vi.fn().mockRejectedValue(http(status));
+      const onError = vi.fn();
+      subscribeRun({ ...pollOpts, poll, onEvent: () => {}, onError });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(poll).toHaveBeenCalledOnce();
+      expect(onError).toHaveBeenCalledWith(expect.objectContaining({ status }));
+    });
+
+    it('still gives up after 5 other failures in a row (e.g. 500)', async () => {
+      const poll = vi.fn().mockRejectedValue(http(500));
+      const onError = vi.fn();
+      subscribeRun({ ...pollOpts, poll, onEvent: () => {}, onError });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(poll).toHaveBeenCalledTimes(5);
+      expect(onError).toHaveBeenCalledOnce();
+    });
+
+    it('rides out a refused SSE reconnect into polling and resumes after the restart', async () => {
+      const seen: number[] = [];
+      let up = false;
+      const poll = vi.fn<(id: string, after: number, s: AbortSignal) => Promise<PollResult>>(async (_id, after) => {
+        if (!up) throw refused();
+        return { events: [text(after + 1), done(after + 2)], done: true };
+      });
+      const onError = vi.fn();
+      subscribeRun({ ...base, poll, onEvent: (e) => seen.push(e.seq), onError });
+      const es = last();
+      es.open();
+      es.emit('text_delta', text(1));
+      es.error(true); // backend died mid-stream: reconnects are refused
+      await vi.advanceTimersByTimeAsync(1000);
+      last().error(true);
+      await vi.advanceTimersByTimeAsync(40_000);
+      expect(onError).not.toHaveBeenCalled();
+      up = true;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(poll).toHaveBeenLastCalledWith('run_1', 1, expect.any(AbortSignal));
+      expect(seen).toEqual([1, 2, 3]);
+    });
+  });
 });

@@ -44,6 +44,11 @@ export interface ApprovalRecord {
   args?: unknown;
   /** 'unknown': reloaded from history with no recorded decision. */
   state: 'pending' | 'approved' | 'denied' | 'unknown';
+  /**
+   * Set only by the server's `approval_resolved` (or a 409 on our own request): the decision is
+   * final. An optimistic click leaves it unset so a failed request can still be rolled back.
+   */
+  resolvedBy?: string;
 }
 
 export interface ConsentRecord {

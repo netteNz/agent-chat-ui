@@ -858,3 +858,271 @@ describe('AgentChat empty state', () => {
     expect(fake.runtime.startTurn).not.toHaveBeenCalled();
   });
 });
+
+describe('AgentChat approvals decided elsewhere', () => {
+  const ask = (run: { emit: (...e: never[]) => void }, id = 'mcpr_1', name = 'delete_item') =>
+    act(() => (run.emit as (e: object) => void)({ type: 'approval_required', id, name, server: 'docs' }));
+  const resolved = (id: string, approved: boolean, source: string) => ({
+    type: 'approval_resolved' as const,
+    id,
+    approved,
+    source,
+  });
+
+  it('clears the buttons when Discord decides, and says so', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime();
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    const run = await startRun(fake, user, 'Delete the thing');
+    ask(run);
+    const group = await screen.findByRole('group', { name: 'Approval for delete_item' });
+
+    act(() => run.emit(resolved('mcpr_1', true, 'discord')));
+    expect(within(group).getByText('Approved in Discord')).toBeInTheDocument();
+    expect(within(group).queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Approval needed/)).not.toBeInTheDocument();
+    expect(pane().getByText('Working')).toBeInTheDocument(); // out of awaiting_approval
+  });
+
+  it('shows an automatic denial and tolerates a source it does not know', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime();
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    const run = await startRun(fake, user, 'Delete things');
+    ask(run, 'a1', 'first');
+    ask(run, 'a2', 'second');
+    const first = await screen.findByRole('group', { name: 'Approval for first' });
+    const second = screen.getByRole('group', { name: 'Approval for second' });
+    act(() => run.emit(resolved('a1', false, 'timeout')));
+    expect(within(first).getByText('Denied automatically, no answer in time')).toBeInTheDocument();
+    // The other approval is still pending, so the turn keeps waiting and its buttons stay.
+    expect(within(second).getByRole('button', { name: 'Approve' })).toBeInTheDocument();
+    act(() => run.emit(resolved('a2', true, 'carrier-pigeon')));
+    expect(within(second).getByText('Approved elsewhere')).toBeInTheDocument();
+  });
+
+  it('is idempotent when the event follows the click (web source adds no note)', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime();
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    const run = await startRun(fake, user, 'Delete the thing');
+    ask(run);
+    const group = await screen.findByRole('group', { name: 'Approval for delete_item' });
+    await user.click(within(group).getByRole('button', { name: 'Approve' }));
+    act(() => run.emit(resolved('mcpr_1', true, 'web')));
+    act(() => run.emit(resolved('mcpr_1', true, 'web'))); // replay
+    expect(within(group).getByText('Approved')).toBeInTheDocument();
+    expect(within(group).queryByText(/Approved in/)).not.toBeInTheDocument();
+    expect(fake.runtime.approve).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the event decision when it arrives while our request is in flight and then fails (404)', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime();
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    const run = await startRun(fake, user, 'Delete the thing');
+    ask(run);
+    const group = await screen.findByRole('group', { name: 'Approval for delete_item' });
+
+    let fail!: (e: Error) => void;
+    vi.mocked(fake.runtime.approve).mockReturnValueOnce(new Promise((_, rej) => (fail = rej)));
+    await user.click(within(group).getByRole('button', { name: 'Deny' }));
+    act(() => run.emit(resolved('mcpr_1', true, 'discord'))); // Discord won the race
+    await act(async () => fail(new Error('HTTP 404')));
+    expect(within(group).getByText('Approved in Discord')).toBeInTheDocument();
+    expect(within(group).queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/didn’t go through/)).not.toBeInTheDocument();
+  });
+
+  it('adopts a 409 "already decided" as the resolved state, with no error', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime();
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    const run = await startRun(fake, user, 'Delete the thing');
+    ask(run);
+    const group = await screen.findByRole('group', { name: 'Approval for delete_item' });
+    vi.mocked(fake.runtime.approve).mockResolvedValueOnce({ alreadyResolved: true, approved: false });
+    await user.click(within(group).getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(within(group).getByText('Denied elsewhere')).toBeInTheDocument());
+    expect(within(group).queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByText(/didn’t go through/)).not.toBeInTheDocument();
+  });
+
+  it('still rolls back on a plain failure when nothing settled the approval', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime();
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    const run = await startRun(fake, user, 'Delete the thing');
+    ask(run);
+    const group = await screen.findByRole('group', { name: 'Approval for delete_item' });
+    vi.mocked(fake.runtime.approve).mockRejectedValueOnce(new Error('HTTP 404'));
+    await user.click(within(group).getByRole('button', { name: 'Approve' }));
+    expect(await screen.findByText(/Approval didn’t go through/)).toBeInTheDocument();
+    expect(within(group).getByRole('button', { name: 'Approve' })).toBeInTheDocument();
+  });
+
+  it('rebuilds the decision when re-attaching and replaying from seq 0', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime({
+      conversations: [{ id: 'conv_1', title: 'Gated job', createdAt: Date.now() / 1000 }],
+      activeRuns: {
+        conv_1: {
+          id: 'run_live',
+          log: [
+            { type: 'approval_required', id: 'mcpr_1', name: 'delete_item', server: 'docs' },
+            { type: 'approval_resolved', id: 'mcpr_1', approved: false, source: 'discord' },
+            { type: 'text_delta', itemId: 'm', delta: 'Skipped it.' },
+          ],
+        },
+      },
+    });
+    render(<AgentChat runtime={fake.runtime} />);
+    await user.click(await screen.findByRole('button', { name: /Gated job/ }));
+    expect(await pane().findByText('Denied in Discord')).toBeInTheDocument();
+    expect(pane().queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+  });
+
+  it('never leaves buttons active once the turn is over', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime();
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    const run = await startRun(fake, user, 'Delete the thing');
+    ask(run);
+    await screen.findByRole('group', { name: 'Approval for delete_item' });
+    act(() => run.finish('failed'));
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Deny' })).not.toBeInTheDocument();
+  });
+});
+
+describe('AgentChat lost run recovery', () => {
+  const gone = () => Object.assign(new Error('Run not found'), { status: 404 });
+  const history = (text: string): Turn[] => [
+    { id: 'h1', role: 'user', time: '', text, files: [], context: [] },
+  ];
+
+  it('reloads the conversation, re-attaches to the active run and keeps queued messages', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime();
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    const run = await startRun(fake, user, 'Tell me a story');
+    await user.type(await screen.findByPlaceholderText(/Add a follow-up/), 'Queued second{Enter}');
+    expect(screen.getByText('1 queued')).toBeInTheDocument();
+
+    const next = fake.newRun(run.convId, 'run_after_restart');
+    vi.mocked(fake.runtime.loadThread).mockResolvedValueOnce(history('Tell me a story'));
+    vi.mocked(fake.runtime.activeRun).mockResolvedValueOnce({ id: next.runId });
+    act(() => run.handlers!.onError(gone()));
+
+    await waitFor(() =>
+      expect(fake.runtime.events).toHaveBeenCalledWith('run_after_restart', 0, expect.anything()),
+    );
+    await waitFor(() => expect(next.handlers).not.toBeNull());
+    act(() => next.emit({ type: 'text_delta', itemId: 'm', delta: 'Once upon a time' }));
+    expect(await pane().findByText('Once upon a time')).toBeInTheDocument();
+    expect(pane().getAllByText('Tell me a story')).toHaveLength(2); // title + one user turn, not duplicated
+    expect(screen.getByText('1 queued')).toBeInTheDocument();
+    expect(fake.runtime.startTurn).toHaveBeenCalledTimes(1);
+
+    // The queue then drains normally when the recovered run completes.
+    act(() => next.finish());
+    await waitFor(() => expect(fake.runtime.startTurn).toHaveBeenCalledTimes(2));
+  });
+
+  it('does not loop when the re-attached run 404s again', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime();
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    const run = await startRun(fake, user, 'Tell me a story');
+    const next = fake.newRun(run.convId, 'run_again');
+    vi.mocked(fake.runtime.loadThread).mockResolvedValue(history('Tell me a story'));
+    vi.mocked(fake.runtime.activeRun).mockResolvedValue({ id: next.runId });
+    act(() => run.handlers!.onError(gone()));
+    await waitFor(() => expect(next.handlers).not.toBeNull());
+    act(() => next.handlers!.onError(gone()));
+
+    expect(await screen.findByText(/Lost the run stream/)).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(fake.runtime.activeRun).toHaveBeenCalledTimes(1);
+    expect(fake.runtime.loadThread).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the failed turn and frees the composer when no run is active', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime();
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    const run = await startRun(fake, user, 'Tell me a story');
+    vi.mocked(fake.runtime.loadThread).mockResolvedValueOnce(history('Tell me a story'));
+    act(() => run.handlers!.onError(gone()));
+    expect(await screen.findByText(/Lost the run stream/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument());
+    expect(pane().getAllByText('Tell me a story')).toHaveLength(2); // title + one user turn
+    expect(fake.runtime.activeRun).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not touch a conversation the user has left while reloading', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime();
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    const run = await startRun(fake, user, 'Tell me a story');
+    const next = fake.newRun(run.convId, 'run_late');
+    let release!: (t: Turn[]) => void;
+    vi.mocked(fake.runtime.loadThread).mockReturnValueOnce(new Promise((r) => (release = r)));
+    vi.mocked(fake.runtime.activeRun).mockResolvedValueOnce({ id: next.runId });
+    act(() => run.handlers!.onError(gone()));
+    await user.click(screen.getByRole('button', { name: /New chat/ }));
+    await act(async () => release(history('Tell me a story')));
+
+    expect(fake.runtime.events).toHaveBeenCalledTimes(1); // never attached to run_late
+    expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['the recovery reload fails', gone(), 1],
+    ['the backend stayed unreachable', new Error('HTTP 503'), 0],
+  ])('re-selecting loads afresh, without duplicates, after %s', async (_name, loss, failedLoads) => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime();
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    const run = await startRun(fake, user, 'Tell me a story');
+    if (failedLoads) vi.mocked(fake.runtime.loadThread).mockRejectedValueOnce(new Error('HTTP 502'));
+    act(() => run.handlers!.onError(loss));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument());
+    expect(pane().getByText(/Lost the run stream/)).toBeInTheDocument();
+
+    const next = fake.newRun(run.convId, 'run_still_going');
+    vi.mocked(fake.runtime.loadThread).mockResolvedValueOnce(history('Tell me a story'));
+    vi.mocked(fake.runtime.activeRun).mockResolvedValueOnce({ id: next.runId });
+    await user.click(await screen.findByRole('button', { name: /^Tell me a story/ }));
+
+    await waitFor(() => expect(next.handlers).not.toBeNull());
+    act(() => next.emit({ type: 'text_delta', itemId: 'm', delta: 'Once upon a time' }));
+    expect(await pane().findByText('Once upon a time')).toBeInTheDocument();
+    expect(pane().getAllByText('Tell me a story')).toHaveLength(2); // title + one user turn
+    expect(pane().queryByText(/Lost the run stream/)).not.toBeInTheDocument();
+  });
+
+  it('fails the turn without reloading for a non-404 loss', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime();
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    const run = await startRun(fake, user, 'Tell me a story');
+    act(() => run.handlers!.onError(new Error('HTTP 503')));
+    expect(await screen.findByText(/Lost the run stream: HTTP 503/)).toBeInTheDocument();
+    expect(fake.runtime.activeRun).not.toHaveBeenCalled();
+  });
+});

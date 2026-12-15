@@ -293,8 +293,10 @@ export function createMockRuntime(): AgentRuntime {
       run.timers.clear();
       run.finished = true;
     },
-    approve: async (runId, _approvalId, ok) => {
-      runs.get(runId)?.resume?.(ok);
+    approve: async (runId, approvalId, ok) => {
+      const run = runs.get(runId);
+      if (run) emit(run, { type: 'approval_resolved', id: approvalId, approved: ok, source: 'web' });
+      run?.resume?.(ok);
     },
     uploadFile: async (file) => ({ id: `mock_file_${file.name}`, filename: file.name, bytes: file.size }),
   };

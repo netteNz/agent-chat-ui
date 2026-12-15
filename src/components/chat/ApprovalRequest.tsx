@@ -8,12 +8,23 @@ export interface ApprovalRequestProps {
   args?: unknown;
   /** 'unknown': reloaded from history with no recorded decision. */
   state: 'pending' | 'approved' | 'denied' | 'unknown';
+  /** Who decided, when the server says so. Anything but 'web' (this page) gets a short note. */
+  resolvedBy?: string;
   onResolve: (approve: boolean) => void;
 }
 
+function decidedElsewhere(state: ApprovalRequestProps['state'], by: string | undefined): string | null {
+  if (!by || by === 'web' || (state !== 'approved' && state !== 'denied')) return null;
+  const verb = state === 'approved' ? 'Approved' : 'Denied';
+  if (by === 'discord') return `${verb} in Discord`;
+  if (by === 'timeout') return `${verb} automatically, no answer in time`;
+  return `${verb} elsewhere`;
+}
+
 /** MCP tool approval: the agent wants to call a tool and waits for an explicit decision. */
-export function ApprovalRequest({ name, server, args, state, onResolve }: ApprovalRequestProps) {
+export function ApprovalRequest({ name, server, args, state, resolvedBy, onResolve }: ApprovalRequestProps) {
   const pending = state === 'pending';
+  const note = decidedElsewhere(state, resolvedBy);
   return (
     <div
       role="group"
@@ -34,6 +45,7 @@ export function ApprovalRequest({ name, server, args, state, onResolve }: Approv
         <span className="font-mono text-mono-ui text-fg-1">{name}</span>
         {server && <span className="text-text-muted">on {server}</span>}
       </div>
+      {note && <div className="text-ui text-text-muted">{note}</div>}
       {formatValue(args) && (
         <pre className="m-0 px-3 py-2 bg-surface-code border border-rule rounded-md font-mono text-code leading-[1.6] text-fg-3 whitespace-pre-wrap max-h-[160px] overflow-auto">
           {formatValue(args)}

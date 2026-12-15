@@ -15,5 +15,6 @@
   {"seq": 14, "at": 1700000001.3, "type": "done", "status": "completed"},
   {"seq": 15, "at": 1700000001.4, "type": "done", "status": "incomplete", "reason": "max_output_tokens"},
   {"seq": 16, "at": 1700000001.5, "type": "done", "status": "failed", "reason": "x"},
-  {"seq": 17, "at": 1700000001.6, "type": "done", "status": "cancelled"}
+  {"seq": 17, "at": 1700000001.6, "type": "done", "status": "cancelled"},
+  {"seq": 18, "at": 1700000001.7, "type": "approval_resolved", "id": "mcpr_1", "approved": true, "source": "discord"}
 ]

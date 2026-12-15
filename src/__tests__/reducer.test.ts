@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { mapItems } from '../features/agent-chat/runtime/mapItems.ts';
-import { applyEvent, newAgentTurn } from '../features/agent-chat/state/reducer.ts';
+import { applyEvent, newAgentTurn, settleApproval } from '../features/agent-chat/state/reducer.ts';
 import type { UiEvent } from '../features/agent-chat/runtime/events.ts';
 import { isUntimed } from '../features/agent-chat/types.ts';
 
@@ -148,5 +148,64 @@ describe('mapItems', () => {
       ['ap2', 'denied'],
       ['ap3', 'unknown'],
     ]);
+  });
+});
+
+describe('approval_resolved', () => {
+  const two = (): UiEvent[] => [
+    { ...at(1), type: 'approval_required', id: 'r1', name: 'a' },
+    { ...at(2), type: 'approval_required', id: 'r2', name: 'b' },
+  ];
+  const resolved = (seq: number, id: string, approved: boolean, source = 'discord'): UiEvent => ({
+    ...at(seq),
+    type: 'approval_resolved',
+    id,
+    approved,
+    source,
+  });
+
+  it('marks the approval and leaves awaiting_approval only when none is pending', () => {
+    const one = fold([...two(), resolved(3, 'r1', true)]);
+    expect(one.approvals.map((a) => [a.id, a.state, a.resolvedBy])).toEqual([
+      ['r1', 'approved', 'discord'],
+      ['r2', 'pending', undefined],
+    ]);
+    expect(one.status).toBe('awaiting_approval');
+    const both = applyEvent(one, resolved(4, 'r2', false, 'timeout'));
+    expect(both.approvals[1]).toMatchObject({ state: 'denied', resolvedBy: 'timeout' });
+    expect(both.status).toBe('streaming');
+  });
+
+  it('is idempotent with the optimistic click in either order and on replay', () => {
+    const asked = fold(two().slice(0, 1));
+    const clickFirst = applyEvent(settleApproval(asked, 'r1', true), resolved(2, 'r1', true, 'web'));
+    const eventFirst = settleApproval(applyEvent(asked, resolved(2, 'r1', true, 'web')), 'r1', true);
+    expect(clickFirst).toEqual(eventFirst);
+    expect(applyEvent(clickFirst, resolved(2, 'r1', true, 'web'))).toEqual(clickFirst);
+    expect(clickFirst.status).toBe('streaming');
+  });
+
+  it('lets the server decision override a conflicting local click', () => {
+    const asked = fold(two().slice(0, 1));
+    const t = applyEvent(settleApproval(asked, 'r1', true), resolved(2, 'r1', false));
+    expect(t.approvals[0]).toMatchObject({ state: 'denied', resolvedBy: 'discord' });
+  });
+
+  it('ignores an unknown approval id and never revives a finished turn', () => {
+    const asked = fold(two().slice(0, 1));
+    expect(applyEvent(asked, resolved(2, 'nope', true))).toEqual(asked);
+    const ended = applyEvent(asked, { ...at(3), type: 'done', status: 'failed' });
+    expect(applyEvent(ended, resolved(4, 'r1', true)).status).toBe('failed');
+  });
+
+  it('turns still-pending approvals into non-actionable ones when the run ends', () => {
+    const t = fold([...two(), { ...at(3), type: 'done', status: 'cancelled' }]);
+    expect(t.approvals.map((a) => a.state)).toEqual(['unknown', 'unknown']);
+  });
+
+  it('leaves the turn untouched for an event type it does not know', () => {
+    const t = fold([{ ...at(1), type: 'text_delta', itemId: 'm', delta: 'hi' }]);
+    const next = applyEvent(t, { ...at(2), type: 'something_new' } as unknown as UiEvent);
+    expect(next).toBe(t);
   });
 });

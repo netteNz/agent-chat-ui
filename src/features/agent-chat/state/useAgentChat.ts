@@ -14,7 +14,7 @@ import type {
   Turn,
 } from '../types.ts';
 import { isActive } from '../types.ts';
-import { applyEvent, newAgentTurn } from './reducer.ts';
+import { applyEvent, newAgentTurn, settleApproval } from './reducer.ts';
 
 /** Accepted layout names -> current mode. Legacy names keep old bookmarks and `layout` props working. */
 const LAYOUT_ALIASES: Record<string, LayoutMode> = {
@@ -138,6 +138,10 @@ export function useAgentChat({
   const subsRef = React.useRef<Map<string, { close: () => void }>>(new Map());
   const cancelledRef = React.useRef<Set<string>>(new Set());
   const loadedRef = React.useRef<Set<string>>(new Set());
+  // Runs whose 404 already triggered a reload; a second 404 for the same run just fails the turn.
+  const recoveredRunsRef = React.useRef<Set<string>>(new Set());
+  // Conversations whose run was lost and not reloaded: selecting one again loads it afresh.
+  const staleRef = React.useRef<Set<string>>(new Set());
   const queueRef = React.useRef<QueueItem[]>([]);
   const activeConvRef = React.useRef<string | null>(activeConvId);
   const activeRunsRef = React.useRef(activeRuns);
@@ -441,6 +445,10 @@ export function useAgentChat({
     });
   }, []);
 
+  const recoverRef = React.useRef<(turnId: string, runId: string, convId: string, err: Error) => void>(
+    () => {},
+  );
+
   const startRunRef = React.useRef<(c: string | null, t: string, f: AttachedFile[]) => void>(
     () => {},
   );
@@ -469,17 +477,90 @@ export function useAgentChat({
           }, 250);
           queueTimersRef.current.add(timer);
         },
-        onError: (err) => {
-          clearRun(turnId);
-          updateAgentTurn(turnId, (t) =>
-            isActive(t) ? closeFailed(t, `Lost the run stream: ${err.message}`) : t,
-          );
-        },
+        onError: (err) => recoverRef.current(turnId, runId, convId, err),
       });
       subsRef.current.set(turnId, sub);
     },
     [runtime, updateAgentTurn, clearRun, refreshConversations],
   );
+
+  /**
+   * The transport gave up on a run. A 404 means the backend no longer knows it, but the
+   * conversation may still have an active run (or a finished answer), so reload it through the
+   * normal path instead of leaving the tab dead. Everything else just fails the turn.
+   */
+  const recoverLostRun = React.useCallback(
+    async (turnId: string, runId: string, convId: string, err: Error) => {
+      const message = `Lost the run stream: ${err.message}`;
+      const failTurnNow = () => {
+        clearRun(turnId);
+        staleRef.current.add(convId);
+        updateAgentTurn(turnId, (t) => (isActive(t) ? closeFailed(t, message) : t));
+      };
+      const leave = () => {
+        // The user moved on: forget the cached thread so the next visit loads it cleanly rather
+        // than merging a fresh snapshot into stale local turns.
+        failTurnNow();
+        setThreads((prev) => {
+          const next = { ...prev };
+          delete next[convId];
+          return next;
+        });
+        loadedRef.current.delete(convId);
+      };
+
+      const status = (err as { status?: number }).status;
+      // Once per run id: if the re-attached run 404s again we stop instead of looping.
+      if (status !== 404 || recoveredRunsRef.current.has(runId) || !mountedRef.current) {
+        failTurnNow();
+        return;
+      }
+      recoveredRunsRef.current.add(runId);
+      if (activeConvRef.current !== convId) return leave();
+
+      // Fail the turn but keep its activeRuns entry as a placeholder while reloading: the
+      // composer then queues new messages instead of racing the snapshot.
+      updateAgentTurn(turnId, (t) => (isActive(t) ? closeFailed(t, message) : t));
+      subsRef.current.delete(turnId);
+      try {
+        const [loaded, active] = await Promise.all([
+          runtime.loadThread(convId),
+          runtime.activeRun(convId),
+        ]);
+        if (!mountedRef.current) return;
+        // Stop (or anything else) released the placeholder while we were fetching.
+        if (activeRunsRef.current[convId]?.turnId !== turnId) return;
+        if (activeConvRef.current !== convId) return leave();
+
+        if (active) {
+          let list = loaded;
+          if (list[list.length - 1]?.role === 'agent') list = list.slice(0, -1);
+          const liveId = `a_run_${active.id}`;
+          // The re-attached run gets no second recovery: if it 404s too, fail instead of looping.
+          recoveredRunsRef.current.add(active.id);
+          list = [...list, { ...newAgentTurn(liveId, formatNow()), runId: active.id }];
+          setActiveRuns((prev) => ({ ...prev, [convId]: { turnId: liveId, runId: active.id } }));
+          attach(liveId, active.id, 0, convId);
+          setThreads((prev) => ({ ...prev, [convId]: list }));
+        } else {
+          clearRun(turnId);
+          setThreads((prev) => {
+            // History with no answer after the last prompt: keep the failed turn so the user
+            // still sees what happened and can Retry.
+            const old = prev[convId]?.find((t) => t.id === turnId);
+            const keep = old && loaded[loaded.length - 1]?.role === 'user' ? [...loaded, old] : loaded;
+            return { ...prev, [convId]: keep };
+          });
+        }
+      } catch {
+        // Reload failed too: the failed turn stays, and the composer is released.
+        staleRef.current.add(convId);
+        if (mountedRef.current) clearRun(turnId);
+      }
+    },
+    [runtime, attach, clearRun, updateAgentTurn],
+  );
+  recoverRef.current = (turnId, runId, convId, err) => void recoverLostRun(turnId, runId, convId, err);
 
   const failTurn = React.useCallback(
     (turnId: string, message: string) => {
@@ -618,31 +699,38 @@ export function useAgentChat({
   const resolveApproval = React.useCallback(
     async (turnId: string, approvalId: string, approve: boolean) => {
       const entry = Object.values(activeRunsRef.current).find((r) => r.turnId === turnId);
-      updateAgentTurn(turnId, (t) => {
-        const approvals = t.approvals.map((a) =>
-          a.id === approvalId
-            ? { ...a, state: approve ? ('approved' as const) : ('denied' as const) }
-            : a,
-        );
-        const pending = approvals.some((a) => a.state === 'pending');
-        return {
-          ...t,
-          approvals,
-          status: t.status === 'awaiting_approval' && !pending ? 'streaming' : t.status,
-        };
-      });
+      // Optimistic, unless the server already settled this approval (event beat the click).
+      updateAgentTurn(turnId, (t) =>
+        t.approvals.some((a) => a.id === approvalId && a.resolvedBy === undefined)
+          ? settleApproval(t, approvalId, approve)
+          : t,
+      );
       if (!entry?.runId) return;
       try {
-        await runtime.approve(entry.runId, approvalId, approve);
+        const outcome = await runtime.approve(entry.runId, approvalId, approve);
+        if (outcome?.alreadyResolved) {
+          // 409: decided elsewhere. Adopt that decision; a note only if it differs from our click
+          // (an `approval_resolved` event, if it arrives, refines the source).
+          updateAgentTurn(turnId, (t) =>
+            t.approvals.some((a) => a.id === approvalId && a.resolvedBy === undefined)
+              ? settleApproval(t, approvalId, outcome.approved, outcome.approved === approve ? 'web' : 'elsewhere')
+              : t,
+          );
+        }
       } catch (e) {
         // The server is still waiting on this decision: roll the optimistic update back so the
-        // Approve/Deny buttons come back and the user can try again.
-        updateAgentTurn(turnId, (t) => ({
-          ...t,
-          approvals: t.approvals.map((a) => (a.id === approvalId ? { ...a, state: 'pending' as const } : a)),
-          status: t.status === 'streaming' ? 'awaiting_approval' : t.status,
-          error: { message: `Approval didn’t go through: ${errMsg(e)}. Try again.`, retryable: false },
-        }));
+        // Approve/Deny buttons come back and the user can try again. Skip it when the server
+        // has meanwhile settled the approval (event) or the turn has ended: nothing to retry.
+        updateAgentTurn(turnId, (t) => {
+          const a = t.approvals.find((x) => x.id === approvalId);
+          if (!a || a.resolvedBy !== undefined || !isActive(t)) return t;
+          return {
+            ...t,
+            approvals: t.approvals.map((x) => (x.id === approvalId ? { ...x, state: 'pending' as const } : x)),
+            status: t.status === 'streaming' ? 'awaiting_approval' : t.status,
+            error: { message: `Approval didn’t go through: ${errMsg(e)}. Try again.`, retryable: false },
+          };
+        });
         return;
       }
       // Clear a previous failed-attempt message once a retry succeeds.
@@ -780,7 +868,16 @@ export function useAgentChat({
       setPopMode(null);
       setActiveMenuIndex(0);
       setThreadError(null);
-      if (loadedRef.current.has(id)) return;
+      if (loadedRef.current.has(id)) {
+        if (!staleRef.current.has(id) || activeRunsRef.current[id]) return;
+        // The load below appends local turns to the server snapshot, which already has these.
+        setThreads((prev) => {
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+      }
+      staleRef.current.delete(id);
       loadedRef.current.add(id);
       setThreadLoading(true);
       void (async () => {
