@@ -213,6 +213,17 @@ describe('subscribeRun', () => {
       expect(onError).toHaveBeenCalledOnce(); // gives up once the outage budget is spent
     });
 
+    it('survives a poll response whose event list is malformed', async () => {
+      const poll = vi
+        .fn<(id: string, after: number, s: AbortSignal) => Promise<PollResult>>()
+        .mockResolvedValueOnce({ done: false } as unknown as PollResult)
+        .mockResolvedValue({ events: [done(1)], done: true });
+      const onEnd = vi.fn();
+      subscribeRun({ ...pollOpts, poll, onEvent: () => {}, onEnd });
+      await vi.advanceTimersByTimeAsync(1_500); // normal idle backoff, not the outage one (2 s)
+      expect(onEnd).toHaveBeenCalledOnce();
+    });
+
     it('does not count time asleep against the outage budget', async () => {
       const poll = vi
         .fn<(id: string, after: number, s: AbortSignal) => Promise<PollResult>>()

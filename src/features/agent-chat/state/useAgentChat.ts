@@ -140,6 +140,8 @@ export function useAgentChat({
   const loadedRef = React.useRef<Set<string>>(new Set());
   // Runs whose 404 already triggered a reload; a second 404 for the same run just fails the turn.
   const recoveredRunsRef = React.useRef<Set<string>>(new Set());
+  // Conversations whose run was lost and not reloaded: selecting one again loads it afresh.
+  const staleRef = React.useRef<Set<string>>(new Set());
   const queueRef = React.useRef<QueueItem[]>([]);
   const activeConvRef = React.useRef<string | null>(activeConvId);
   const activeRunsRef = React.useRef(activeRuns);
@@ -492,6 +494,7 @@ export function useAgentChat({
       const message = `Lost the run stream: ${err.message}`;
       const failTurnNow = () => {
         clearRun(turnId);
+        staleRef.current.add(convId);
         updateAgentTurn(turnId, (t) => (isActive(t) ? closeFailed(t, message) : t));
       };
       const leave = () => {
@@ -551,6 +554,7 @@ export function useAgentChat({
         }
       } catch {
         // Reload failed too: the failed turn stays, and the composer is released.
+        staleRef.current.add(convId);
         if (mountedRef.current) clearRun(turnId);
       }
     },
@@ -864,7 +868,16 @@ export function useAgentChat({
       setPopMode(null);
       setActiveMenuIndex(0);
       setThreadError(null);
-      if (loadedRef.current.has(id)) return;
+      if (loadedRef.current.has(id)) {
+        if (!staleRef.current.has(id) || activeRunsRef.current[id]) return;
+        // The load below appends local turns to the server snapshot, which already has these.
+        setThreads((prev) => {
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+      }
+      staleRef.current.delete(id);
       loadedRef.current.add(id);
       setThreadLoading(true);
       void (async () => {

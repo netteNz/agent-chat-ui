@@ -1089,6 +1089,32 @@ describe('AgentChat lost run recovery', () => {
     expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
   });
 
+  it.each([
+    ['the recovery reload fails', gone(), 1],
+    ['the backend stayed unreachable', new Error('HTTP 503'), 0],
+  ])('re-selecting loads afresh, without duplicates, after %s', async (_name, loss, failedLoads) => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime();
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    const run = await startRun(fake, user, 'Tell me a story');
+    if (failedLoads) vi.mocked(fake.runtime.loadThread).mockRejectedValueOnce(new Error('HTTP 502'));
+    act(() => run.handlers!.onError(loss));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument());
+    expect(pane().getByText(/Lost the run stream/)).toBeInTheDocument();
+
+    const next = fake.newRun(run.convId, 'run_still_going');
+    vi.mocked(fake.runtime.loadThread).mockResolvedValueOnce(history('Tell me a story'));
+    vi.mocked(fake.runtime.activeRun).mockResolvedValueOnce({ id: next.runId });
+    await user.click(await screen.findByRole('button', { name: /^Tell me a story/ }));
+
+    await waitFor(() => expect(next.handlers).not.toBeNull());
+    act(() => next.emit({ type: 'text_delta', itemId: 'm', delta: 'Once upon a time' }));
+    expect(await pane().findByText('Once upon a time')).toBeInTheDocument();
+    expect(pane().getAllByText('Tell me a story')).toHaveLength(2); // title + one user turn
+    expect(pane().queryByText(/Lost the run stream/)).not.toBeInTheDocument();
+  });
+
   it('fails the turn without reloading for a non-404 loss', async () => {
     const user = userEvent.setup();
     const fake = createFakeRuntime();

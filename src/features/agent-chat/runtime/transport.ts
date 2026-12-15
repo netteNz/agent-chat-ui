@@ -208,11 +208,12 @@ export function subscribeRun(opts: SubscribeOptions): Subscription {
         const res = await poll(runId, lastSeq, pollAbort.signal);
         errors = 0;
         outageWaited = 0;
-        if (Array.isArray(res.events)) res.events.forEach(ingest);
+        const events = Array.isArray(res.events) ? res.events : [];
+        events.forEach(ingest);
         if (mode !== 'polling') return;
         if (res.done) return finish();
         // Back off while idle, snap back to fast polling when events flow.
-        delay = res.events.length > 0 ? pollMinMs : Math.min(pollMaxMs, Math.round(delay * 1.5));
+        delay = events.length > 0 ? pollMinMs : Math.min(pollMaxMs, Math.round(delay * 1.5));
       } catch (err) {
         if (mode !== 'polling') return;
         const status = (err as { status?: number }).status;

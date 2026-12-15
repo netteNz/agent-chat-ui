@@ -28,6 +28,10 @@ describe('UiEvent contract', () => {
     expect(parseUiEvent({ seq: 1, at: 0, type: 'nope' })).toBeNull();
     expect(parseUiEvent({ seq: 1, at: 0, type: 'text_delta', delta: 'x' })).toBeNull();
     expect(parseUiEvent({ type: 'reasoning_done' })).toBeNull();
+    // Names every object inherits must not pass for event types.
+    for (const type of ['constructor', 'toString', '__proto__']) {
+      expect(parseUiEvent({ seq: 1, at: 0, type })).toBeNull();
+    }
   });
 
   it('accepts approval_resolved with any source, and rejects a malformed one', () => {

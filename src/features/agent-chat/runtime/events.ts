@@ -97,10 +97,10 @@ export function parseUiEvent(raw: unknown): UiEvent | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const o = raw as Record<string, unknown>;
   if (typeof o.seq !== 'number' || typeof o.at !== 'number') return null;
-  const type = typeof o.type === 'string' ? (o.type as UiEventType) : undefined;
-  const spec = type ? REQUIRED[type] : undefined;
-  if (!type || !spec) return null;
-  for (const [key, t] of spec) if (typeof o[key] !== t) return null;
+  // Own properties only: a wire type such as "constructor" would otherwise find Object.prototype's.
+  if (typeof o.type !== 'string' || !Object.hasOwn(REQUIRED, o.type)) return null;
+  const type = o.type as UiEventType;
+  for (const [key, t] of REQUIRED[type]) if (typeof o[key] !== t) return null;
   for (const [key, allowed] of Object.entries(ENUMS[type] ?? {})) {
     if (!allowed.includes(o[key] as string)) return null;
   }
