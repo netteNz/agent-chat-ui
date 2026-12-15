@@ -1,8 +1,14 @@
-import { api, type AgentInfo, type ConversationSummary, type UploadedFile } from './api.ts';
+import { ApiError, api, type AgentInfo, type ConversationSummary, type UploadedFile } from './api.ts';
 import type { UiEvent } from './events.ts';
 import { mapItems } from './mapItems.ts';
 import { subscribeRun } from './transport.ts';
 import type { AttachedFile, Turn } from '../types.ts';
+
+/** Returned instead of throwing when the backend says the approval was already decided (409). */
+export interface ApprovalOutcome {
+  alreadyResolved: true;
+  approved: boolean;
+}
 
 export interface RunHandlers {
   onEvent: (e: UiEvent) => void;
@@ -21,7 +27,7 @@ export interface AgentRuntime {
   /** Stream a run's events from `afterSeq` (replays the log, so reload/reconnect lose nothing). */
   events(runId: string, afterSeq: number, handlers: RunHandlers): { close: () => void };
   cancel(runId: string): Promise<void>;
-  approve(runId: string, approvalId: string, approve: boolean): Promise<void>;
+  approve(runId: string, approvalId: string, approve: boolean): Promise<ApprovalOutcome | void>;
   uploadFile(file: File): Promise<UploadedFile>;
 }
 
@@ -48,7 +54,17 @@ export function createHttpRuntime(): AgentRuntime {
     events: (runId, afterSeq, h) =>
       subscribeRun({ runId, afterSeq, onEvent: h.onEvent, onEnd: h.onEnd, onError: h.onError }),
     cancel: async (runId) => void (await api.cancelRun(runId)),
-    approve: async (runId, id, ok) => void (await api.approve(runId, id, ok)),
+    approve: async (runId, id, ok) => {
+      try {
+        await api.approve(runId, id, ok);
+      } catch (e) {
+        // 409 + {approved}: decided elsewhere (Discord, another tab). That is a state, not a failure.
+        // Today's backend answers 404 here, which stays an error.
+        const approved = e instanceof ApiError && e.status === 409 ? e.body?.approved : undefined;
+        if (typeof approved === 'boolean') return { alreadyResolved: true, approved };
+        throw e;
+      }
+    },
     uploadFile: (file) => api.uploadFile(file),
   };
 }

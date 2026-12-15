@@ -128,7 +128,9 @@ export function AgentTurnView({
               name={a.name}
               server={a.server}
               args={a.args}
-              state={a.state}
+              // Safety net: a finished turn can't take a decision, whatever its record says.
+              state={!live && a.state === 'pending' ? 'unknown' : a.state}
+              resolvedBy={a.resolvedBy}
               onResolve={(ok) => onApprove(turn.id, a.id, ok)}
             />
           </LedgerRow>

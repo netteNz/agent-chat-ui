@@ -1,5 +1,3 @@
-import type { UiEvent } from './events.ts';
-
 /**
  * Browser talks to this base: '/api' (Vite proxy locally, SWA linked backend) or a direct
  * backend host. Every backend route lives under /api, so a bare host such as
@@ -15,9 +13,12 @@ export function normalizeBase(configured: string | undefined): string {
 
 export class ApiError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  /** Parsed JSON error body, when there was one (the 409 on approvals carries `approved`). */
+  readonly body: Record<string, unknown> | undefined;
+  constructor(status: number, message: string, body?: Record<string, unknown>) {
     super(message);
     this.status = status;
+    this.body = body;
   }
 }
 
@@ -54,13 +55,17 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!res.ok) {
     // Backend errors are always {message}; fall back to status text for proxies.
     let message = res.statusText || `HTTP ${res.status}`;
+    let parsed: Record<string, unknown> | undefined;
     try {
-      const body = (await res.json()) as { message?: string };
-      if (body.message) message = body.message;
+      const body: unknown = await res.json();
+      if (typeof body === 'object' && body !== null && !Array.isArray(body)) {
+        parsed = body as Record<string, unknown>;
+        if (typeof parsed.message === 'string' && parsed.message) message = parsed.message;
+      }
     } catch {
       /* non-JSON error body */
     }
-    throw new ApiError(res.status, message);
+    throw new ApiError(res.status, message, parsed);
   }
   return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
 }
@@ -99,7 +104,7 @@ export const api = {
     return request<UploadedFile>('/files', { method: 'POST', body: form });
   },
   pollEvents: (runId: string, after: number, signal?: AbortSignal) =>
-    request<{ events: UiEvent[]; done: boolean }>(`/runs/${runId}/events?after=${after}`, { signal }),
+    request<{ events: unknown[]; done: boolean }>(`/runs/${runId}/events?after=${after}`, { signal }),
 };
 
 export type Api = typeof api;

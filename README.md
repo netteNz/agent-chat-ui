@@ -19,6 +19,10 @@ useAgentChat
 - If more than 15 s pass with no event or heartbeat, that window counts as stalled.
 - After two failed or stalled windows in a row, the client switches to polling. Polling starts at 1 s and backs off to 4 s.
 - Events are de-duplicated by `seq`.
+- Unknown or malformed events are skipped on both transports, and their `seq` still advances the cursor.
+- While polling, an unreachable backend (network error, or 502/503/504) is retried with backoff for about 60 s and then resumes from the last `seq`, so a backend restart doesn't need a page reload. 401, 403 and 404 end the stream at once.
+- On a 404 (run evicted or unknown) the hook reloads the conversation and re-attaches if `active-run` reports a run. It does this once per run id and only while that conversation is still on screen.
+- `approval_resolved` events (an approval decided in Discord, by timeout, or in another tab) clear the Approve/Deny buttons. A 409 `{message, approved}` from `POST /approvals` is treated the same way.
 
 **Contract**
 - `runtime/events.ts` mirrors the backend's Pydantic `app/events.py`.

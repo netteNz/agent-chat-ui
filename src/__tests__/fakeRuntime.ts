@@ -118,5 +118,12 @@ export function createFakeRuntime(
     })),
   };
 
-  return { runtime, runs, conversations, lastRun: () => runs[runs.length - 1]! };
+  return {
+    runtime,
+    runs,
+    conversations,
+    lastRun: () => runs[runs.length - 1]!,
+    /** Register a server-side run by hand (what `activeRun` would hand back after a restart). */
+    newRun: (convId: string, runId: string) => makeRun(convId, '', [], runId),
+  };
 }

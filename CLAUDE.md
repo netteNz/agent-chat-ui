@@ -39,6 +39,9 @@ Both repos go in one parent directory: `agent-chat-ui/` and `agent-chat-api/`.
 - The client reads the run's append-only `UiEvent` log over SSE (`/api/runs/{id}/events`, `Last-Event-ID`) or by polling (`?after=N`).
 - `runtime/transport.ts` tries `EventSource` first and falls back to polling after two failed or stalled windows. It de-duplicates by `seq`.
 - Each conversation has at most one active run. A second turn gets a `409`, and the UI queues it.
+- Transport resilience: unknown or malformed events are skipped but still advance the cursor. An unreachable backend (network error, 502/503/504) is retried for about 60 s while polling, then resumes from the last seq. 401/403/404 are definitive.
+- A 404 on a run makes `useAgentChat` reload that conversation and call active-run, once per run id and only if the conversation is still selected. Queued messages are kept.
+- Approvals can be decided elsewhere. `approval_resolved` (source `web`, `discord`, `timeout`, or any future string) and a 409 `{approved}` from `POST /approvals` both settle the approval with no error. `ApprovalRecord.resolvedBy` is set only by the server, which is how a failed optimistic click knows not to roll back.
 
 **Event contract (cross-repo).**
 - `runtime/events.ts` mirrors the backend's Pydantic `app/events.py`.

@@ -17,7 +17,7 @@ describe('UiEvent contract', () => {
     const types = new Set(fixture.map((e) => (e as UiEvent).type));
     for (const t of [
       'run_started', 'reasoning_delta', 'reasoning_done', 'tool_started', 'tool_completed',
-      'approval_required', 'consent_required', 'text_delta', 'citation', 'usage', 'done', 'error',
+      'approval_required', 'approval_resolved', 'consent_required', 'text_delta', 'citation', 'usage', 'done', 'error',
     ]) {
       expect(types.has(t as UiEvent['type'])).toBe(true);
     }
@@ -28,6 +28,15 @@ describe('UiEvent contract', () => {
     expect(parseUiEvent({ seq: 1, at: 0, type: 'nope' })).toBeNull();
     expect(parseUiEvent({ seq: 1, at: 0, type: 'text_delta', delta: 'x' })).toBeNull();
     expect(parseUiEvent({ type: 'reasoning_done' })).toBeNull();
+  });
+
+  it('accepts approval_resolved with any source, and rejects a malformed one', () => {
+    const ok = { seq: 1, at: 0, type: 'approval_resolved', id: 'a', approved: false };
+    expect(parseUiEvent({ ...ok, source: 'timeout' })).not.toBeNull();
+    expect(parseUiEvent({ ...ok, source: 'some-future-source' })).not.toBeNull();
+    expect(parseUiEvent({ ...ok, source: 'web', approved: 'yes' })).toBeNull();
+    expect(parseUiEvent({ ...ok, source: 'web', id: 7 })).toBeNull();
+    expect(parseUiEvent({ ...ok })).toBeNull();
   });
 
   it('rejects out-of-contract enum values and mistyped optional fields', () => {

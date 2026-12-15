@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createHttpRuntime } from '../features/agent-chat/runtime/adapter.ts';
 import { api } from '../features/agent-chat/runtime/api.ts';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -27,5 +28,25 @@ describe('api CSRF header', () => {
     const fn = stubFetch();
     await api.getAgent();
     expect(headersOf(fn).get('X-Agent-Client')).toBeNull();
+  });
+});
+
+describe('approve conflict handling', () => {
+  const respond = (status: number, body: unknown) =>
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), { status })));
+
+  it('turns a 409 with a boolean `approved` into an outcome instead of an error', async () => {
+    respond(409, { message: 'already decided', approved: false });
+    await expect(createHttpRuntime().approve('r', 'a', true)).resolves.toEqual({
+      alreadyResolved: true,
+      approved: false,
+    });
+  });
+
+  it('still throws for 404 (today\'s backend), and for a 409 without a boolean', async () => {
+    respond(404, { message: 'not found' });
+    await expect(createHttpRuntime().approve('r', 'a', true)).rejects.toMatchObject({ status: 404 });
+    respond(409, { message: 'busy', approved: 'yes' });
+    await expect(createHttpRuntime().approve('r', 'a', true)).rejects.toMatchObject({ status: 409 });
   });
 });

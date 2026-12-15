@@ -4,6 +4,11 @@
  */
 export type ToolKind = 'mcp' | 'openapi' | 'function' | 'other';
 export type DoneStatus = 'completed' | 'incomplete' | 'failed' | 'cancelled';
+/**
+ * Where an approval was decided. The `string & {}` arm keeps autocomplete for the known values
+ * while letting a source added later pass through instead of being rejected.
+ */
+export type ApprovalSource = 'web' | 'discord' | 'timeout' | (string & {});
 
 interface Base {
   /** Monotonic per-run sequence (1-based); used for resume and de-duplication. */
@@ -39,6 +44,7 @@ export type UiEvent = Base &
         server?: string | null;
         args?: unknown;
       }
+    | { type: 'approval_resolved'; id: string; approved: boolean; source: ApprovalSource }
     | { type: 'consent_required'; url: string; server?: string | null }
     | { type: 'text_delta'; itemId: string; delta: string }
     | { type: 'citation'; title?: string | null; url?: string | null; fileId?: string | null }
@@ -56,6 +62,7 @@ const REQUIRED: Record<UiEventType, [string, 'string' | 'number' | 'boolean'][]>
   tool_started: [['id', 'string'], ['kind', 'string'], ['name', 'string']],
   tool_completed: [['id', 'string'], ['status', 'string']],
   approval_required: [['id', 'string'], ['name', 'string']],
+  approval_resolved: [['id', 'string'], ['approved', 'boolean'], ['source', 'string']],
   consent_required: [['url', 'string']],
   text_delta: [['itemId', 'string'], ['delta', 'string']],
   citation: [],

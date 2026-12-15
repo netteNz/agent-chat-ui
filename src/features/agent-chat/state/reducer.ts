@@ -33,6 +33,32 @@ function upsertTool(tools: ToolRecord[], next: ToolRecord): ToolRecord[] {
   return tools.map((t, j) => (j === i ? merged : t));
 }
 
+/**
+ * Record a decision on one approval. `source` marks it as server-confirmed (see
+ * ApprovalRecord.resolvedBy); omit it for the optimistic local click. The turn leaves
+ * awaiting_approval only when no other approval is still pending, and a terminal turn never
+ * changes status. Unknown ids are ignored.
+ */
+export function settleApproval(
+  turn: AgentTurn,
+  id: string,
+  approved: boolean,
+  source?: string,
+): AgentTurn {
+  if (!turn.approvals.some((a) => a.id === id)) return turn;
+  const approvals = turn.approvals.map((a) =>
+    a.id === id
+      ? { ...a, state: approved ? ('approved' as const) : ('denied' as const), resolvedBy: source ?? a.resolvedBy }
+      : a,
+  );
+  const pending = approvals.some((a) => a.state === 'pending');
+  return {
+    ...turn,
+    approvals,
+    status: turn.status === 'awaiting_approval' && !pending ? 'streaming' : turn.status,
+  };
+}
+
 /** Pure turn reducer over server events. */
 export function applyEvent(turn: AgentTurn, ev: UiEvent): AgentTurn {
   const startedAt = turn.startedAt ?? ev.at;
@@ -92,6 +118,8 @@ export function applyEvent(turn: AgentTurn, ev: UiEvent): AgentTurn {
           { id: ev.id, name: ev.name, server: str(ev.server), args: ev.args, state: 'pending' },
         ],
       };
+    case 'approval_resolved':
+      return settleApproval(base, ev.id, ev.approved, ev.source);
     case 'consent_required':
       return { ...base, consents: [...base.consents, { url: ev.url, server: str(ev.server) }] };
     case 'text_delta':
@@ -136,6 +164,10 @@ export function applyEvent(turn: AgentTurn, ev: UiEvent): AgentTurn {
         reasoning: base.reasoning.live
           ? { ...base.reasoning, live: false, endedAt: ev.at }
           : base.reasoning,
+        // Nothing can answer an approval once the run is over: drop the buttons.
+        approvals: base.approvals.map((a) =>
+          a.state === 'pending' ? { ...a, state: 'unknown' as const } : a,
+        ),
         // A run that ended while a tool was still "running" can no longer finish it.
         tools: closed
           ? base.tools.map((t) => (t.status === 'running' ? { ...t, status: 'cancelled' as const } : t))
@@ -146,5 +178,8 @@ export function applyEvent(turn: AgentTurn, ev: UiEvent): AgentTurn {
             : base.error,
       };
     }
+    default:
+      // A type this client doesn't know (newer backend): leave the turn exactly as it was.
+      return turn;
   }
 }
