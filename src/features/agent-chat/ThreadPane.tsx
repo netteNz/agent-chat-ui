@@ -4,14 +4,55 @@ import { optionId } from '../../components/chat/menuIds.ts';
 import { Composer } from '../../components/chat/Composer.tsx';
 import { useNarrow } from '../../components/chat/ledgerHooks.ts';
 import { UserMessage, type ContextRef } from '../../components/chat/UserMessage.tsx';
+import { Button } from '../../components/core/Button.tsx';
 import { Icon } from '../../components/core/Icon.tsx';
 import { IconButton } from '../../components/core/IconButton.tsx';
 import { Breadcrumb, PaneHeader } from '../../components/panes/PaneHeader.tsx';
 import { AgentTurnView } from './AgentTurnView.tsx';
 import { starterPrompts } from './starters.ts';
-import type { AgentInfo } from './runtime/api.ts';
+import type { AgentInfo, ModelCategory, ModelOption } from './runtime/api.ts';
 import type { PopoverMenuItem, PopoverMode } from './state/useAgentChat.ts';
 import { isActive, type AgentTurn, type LayoutMode, type QueueItem, type Turn } from './types.ts';
+
+const CATEGORY_ORDER: ModelCategory[] = [
+  'cloud',
+  'coding',
+  'cybersec',
+  'guardrail',
+  'reasoning',
+  'abliterated',
+  'local',
+];
+
+const CATEGORY_LABELS: Record<ModelCategory, string> = {
+  cloud: 'Cloud',
+  coding: 'Coding',
+  cybersec: 'Cybersecurity',
+  guardrail: 'Guardrail',
+  reasoning: 'Reasoning',
+  abliterated: 'Abliterated',
+  local: 'Local',
+};
+
+function modelIcon(model: ModelOption): string {
+  if (model.backend === 'foundry' || model.category === 'cloud') return 'cloud';
+  if (model.category === 'cybersec' || model.category === 'guardrail') return 'shield';
+  return 'cpu';
+}
+
+function groupModels(models: ModelOption[]): { category: ModelCategory; label: string; items: ModelOption[] }[] {
+  const map = new Map<ModelCategory, ModelOption[]>();
+  for (const m of models) {
+    const list = map.get(m.category);
+    if (list) list.push(m);
+    else map.set(m.category, [m]);
+  }
+  return CATEGORY_ORDER.filter((c) => map.has(c)).map((c) => ({
+    category: c,
+    label: CATEGORY_LABELS[c],
+    items: map.get(c)!,
+  }));
+}
 
 const LAYOUT_OPTIONS: { value: LayoutMode; label: string; hint: string }[] = [
   { value: 'chat', label: 'Chat', hint: 'Conversation only' },
@@ -24,6 +65,15 @@ const MENU_ID = 'composer-menu';
 export interface ThreadPaneProps {
   agent: AgentInfo | null;
   agentError: string | null;
+  models: ModelOption[];
+  modelsEmpty: boolean;
+  onRetryModels: () => void;
+  selectedModel: string | null;
+  onSelectModel: (id: string) => void;
+  vaultTools: boolean;
+  onToggleVaultTools: () => void;
+  activeModelOption: ModelOption | null;
+  canAttachFiles: boolean;
   layout: LayoutMode;
   onLayoutChange: (layout: LayoutMode) => void;
   histOpen: boolean;
@@ -105,6 +155,15 @@ function Notice({ children, tone = 'error' }: { children: React.ReactNode; tone?
 export function ThreadPane({
   agent,
   agentError,
+  models,
+  modelsEmpty,
+  onRetryModels,
+  selectedModel,
+  onSelectModel,
+  vaultTools,
+  onToggleVaultTools,
+  activeModelOption,
+  canAttachFiles,
   layout,
   onLayoutChange,
   histOpen,
@@ -163,6 +222,21 @@ export function ThreadPane({
   const threadPad = squeezed ? 'var(--space-5)' : 'var(--space-7)';
   const agentName = agent?.name ?? 'Agent';
   const starters = React.useMemo(() => starterPrompts(agent), [agent]);
+  const modelGroups = React.useMemo(() => groupModels(models), [models]);
+  const isNewChat = threadKey === null;
+  const showModelPicker = isNewChat && models.length > 1;
+  const selectedModelOption = isNewChat ? activeModelOption : null;
+  // Single-model local mode hides the redundant picker while keeping its Vault tools toggle.
+  const showVaultToggle =
+    isNewChat &&
+    Boolean(selectedModelOption?.supportsVault) &&
+    (models.length > 1 || selectedModelOption?.backend === 'local');
+  const emptyModelLabel =
+    selectedModelOption?.backend === 'local' ? selectedModelOption.label : agent?.model;
+  const emptyTools =
+    selectedModelOption?.backend === 'local' && !vaultTools
+      ? []
+      : (agent?.tools.map((t) => t.label) ?? []);
 
   // Screen-reader status: announce the run starting and finishing, never individual tokens.
   // Keyed on the latest agent turn's identity within one thread, not on `running`: switching
@@ -265,6 +339,15 @@ export function ThreadPane({
           <IconButton icon="panel-left-open" label="Show chats" onClick={onShowHist} />
         )}
         <Breadcrumb parent={breadcrumbParent} title={title} />
+        {activeModelOption && (
+          <span
+            data-testid="active-model-badge"
+            className="inline-flex items-center gap-[6px] h-6 px-2 rounded-sm bg-surface-raised border border-border text-meta text-fg-2 whitespace-nowrap flex-none"
+          >
+            <Icon name={modelIcon(activeModelOption)} size={12} color="var(--text-muted)" />
+            <span>{activeModelOption.label}</span>
+          </span>
+        )}
         {running && (
           <span className="inline-flex items-center gap-[6px] rounded-sm h-6 px-2 bg-surface-hover text-fg-3 text-meta whitespace-nowrap">
             <Icon name="loader-circle" size={12} spin color="var(--accent)" />
@@ -306,9 +389,71 @@ export function ThreadPane({
                 )}
               </div>
 
+              {isNewChat && modelsEmpty && (
+                <Notice>
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span>No local models available. Start the local model router and retry.</span>
+                    <Button variant="link" size="sm" onClick={onRetryModels}>
+                      Retry
+                    </Button>
+                  </span>
+                </Notice>
+              )}
+
+              {(showModelPicker || showVaultToggle) && (
+                <div className="flex flex-wrap items-center gap-3">
+                  {showModelPicker && (
+                    <div className="inline-flex items-center gap-2">
+                      <label htmlFor="model-select" className="text-meta font-semibold text-text-label">
+                        Model
+                      </label>
+                      <div className="relative inline-flex items-center">
+                        <select
+                          id="model-select"
+                          aria-label="Model"
+                          value={selectedModel ?? models[0]?.id ?? ''}
+                          onChange={(e) => onSelectModel(e.target.value)}
+                          className="focus-inset h-8 rounded-md border border-border bg-surface-raised pl-3 pr-8 text-ui text-fg-1 font-sans appearance-none cursor-pointer hover:border-border-hover transition-colors duration-(--dur-fast)"
+                        >
+                          {modelGroups.map((g) => (
+                            <optgroup key={g.category} label={g.label}>
+                              {g.items.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.label}
+                                </option>
+                              ))}
+                            </optgroup>
+                          ))}
+                        </select>
+                        <span className="pointer-events-none absolute right-2 inline-flex items-center text-text-muted">
+                          <Icon name="chevron-down" size={14} />
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {showVaultToggle && (
+                    <button
+                      type="button"
+                      aria-pressed={vaultTools}
+                      onClick={onToggleVaultTools}
+                      className={[
+                        'focus-inset inline-flex items-center gap-[6px] h-8 px-3 rounded-md border font-sans text-ui cursor-pointer transition-colors duration-(--dur-fast)',
+                        vaultTools
+                          ? 'bg-surface-active border-border-hover text-fg-1 font-semibold'
+                          : 'bg-surface-pane border-border text-fg-3 hover:bg-surface-hover hover:text-fg-1',
+                      ].join(' ')}
+                    >
+                      <Icon name="book-open" size={14} />
+                      <span>Vault tools: {vaultTools ? 'On' : 'Off'}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
               {/* Starters are generated from the agent's real tools. They only fill the composer;
                   the user reads and sends. */}
-              {agent && starters.length > 0 && (
+              {agent && starters.length > 0 && emptyTools.length > 0 && (
                 // Stems sit on a hairline rule, the same device as the run ledger, so they read
                 // as entries you can pick rather than loose sentences.
                 <ul className="m-0 p-0 list-none flex flex-col items-stretch border-l border-rule max-w-[420px]">
@@ -326,9 +471,9 @@ export function ThreadPane({
                 </ul>
               )}
 
-              {agent && (agent.model || agent.tools.length > 0) && (
+              {(emptyModelLabel || emptyTools.length > 0) && (
                 <p className="m-0 text-meta text-text-muted">
-                  {[agent.model, ...agent.tools.map((t) => t.label)].filter(Boolean).join(', ')}
+                  {[emptyModelLabel, ...emptyTools].filter(Boolean).join(', ')}
                 </p>
               )}
             </div>
@@ -416,6 +561,7 @@ export function ThreadPane({
             onRunQueued={onRunQueued}
             onAttach={onAttach}
             onMention={onMention}
+            canAttach={canAttachFiles}
             disclaimer={`${agentName} can make mistakes. Verify important information.`}
             menu={
               popMode && menuItems.length > 0 ? (

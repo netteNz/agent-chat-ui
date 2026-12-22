@@ -1,7 +1,7 @@
 import React from 'react';
 import type { ContextRef } from '../../../components/chat/UserMessage.tsx';
 import type { CommandItem } from '../../../components/chat/CommandMenu.tsx';
-import type { AgentInfo, ConversationSummary } from '../runtime/api.ts';
+import type { AgentInfo, ConversationSummary, ModelOption } from '../runtime/api.ts';
 import { createHttpRuntime, type AgentRuntime } from '../runtime/adapter.ts';
 import type {
   AgentTurn,
@@ -41,6 +41,7 @@ function closeFailed(t: AgentTurn, message: string): AgentTurn {
 }
 /** Thread key for a conversation that doesn't exist server-side yet. */
 const NEW_KEY = '__new__';
+const LOCAL_FILES_ERROR = 'File attachments aren’t supported on local models.';
 
 let defaultRuntime: AgentRuntime | undefined;
 const getDefaultRuntime = () => (defaultRuntime ??= createHttpRuntime());
@@ -103,6 +104,10 @@ export function useAgentChat({
   // ---- backend data -------------------------------------------------------
   const [agent, setAgent] = React.useState<AgentInfo | null>(null);
   const [agentError, setAgentError] = React.useState<string | null>(null);
+  const [models, setModels] = React.useState<ModelOption[]>([]);
+  const [modelsEmpty, setModelsEmpty] = React.useState<boolean>(false);
+  const [selectedModel, setSelectedModel] = React.useState<string | null>(null);
+  const [vaultTools, setVaultTools] = React.useState<boolean>(true);
   const [conversations, setConversations] = React.useState<ConversationSummary[]>([]);
   const [convError, setConvError] = React.useState<string | null>(null);
   const [activeConvId, setActiveConvId] = React.useState<string | null>(null);
@@ -145,6 +150,11 @@ export function useAgentChat({
   const queueRef = React.useRef<QueueItem[]>([]);
   const activeConvRef = React.useRef<string | null>(activeConvId);
   const activeRunsRef = React.useRef(activeRuns);
+  const modelsRef = React.useRef<ModelOption[]>(models);
+  const selectedModelRef = React.useRef<string | null>(selectedModel);
+  const vaultToolsRef = React.useRef<boolean>(vaultTools);
+  const modelTouchedRef = React.useRef<boolean>(false);
+  const canAttachFilesRef = React.useRef<boolean>(true);
   const copyTimerRef = React.useRef<number | null>(null);
   const queueTimersRef = React.useRef<Set<number>>(new Set());
   const mountedRef = React.useRef(true);
@@ -152,6 +162,51 @@ export function useAgentChat({
   queueRef.current = queue;
   activeConvRef.current = activeConvId;
   activeRunsRef.current = activeRuns;
+  modelsRef.current = models;
+  selectedModelRef.current = selectedModel;
+  vaultToolsRef.current = vaultTools;
+
+  const activeConv = React.useMemo(
+    () => (activeConvId ? conversations.find((c) => c.id === activeConvId) ?? null : null),
+    [activeConvId, conversations],
+  );
+
+  const activeModelOption: ModelOption | null = React.useMemo(() => {
+    if (!activeConvId) {
+      return models.find((m) => m.id === selectedModel) ?? null;
+    }
+    if (activeConv?.model) {
+      const exact = models.find((m) => m.id === activeConv.model);
+      if (exact) return exact;
+      const backend: 'foundry' | 'local' =
+        activeConv.backend ?? (activeConvId.startsWith('conv_local_') ? 'local' : 'foundry');
+      return {
+        id: activeConv.model,
+        label: activeConv.model,
+        backend,
+        category: backend === 'local' ? 'local' : 'cloud',
+        supportsFiles: backend !== 'local',
+        supportsVault: true,
+        defaultVault: activeConv.vaultTools ?? true,
+      };
+    }
+    // Prefix fallback ensures local threads still block files if /models hasn't loaded.
+    if (activeConvId.startsWith('conv_local_') || activeConv?.backend === 'local') {
+      return {
+        id: 'local',
+        label: 'Local model',
+        backend: 'local',
+        category: 'local',
+        supportsFiles: false,
+        supportsVault: true,
+        defaultVault: activeConv?.vaultTools ?? true,
+      };
+    }
+    return models.find((m) => m.backend === 'foundry') ?? null;
+  }, [activeConvId, activeConv, models, selectedModel]);
+
+  const canAttachFiles = activeModelOption ? activeModelOption.supportsFiles : true;
+  canAttachFilesRef.current = canAttachFiles;
 
   const turnsKey = activeConvId ?? NEW_KEY;
   const turns: Turn[] = React.useMemo(() => threads[turnsKey] ?? [], [threads, turnsKey]);
@@ -286,17 +341,40 @@ export function useAgentChat({
     }
   }, [runtime]);
 
+  const refreshModels = React.useCallback(async () => {
+    try {
+      const res = await runtime.listModels?.();
+      // Only mark empty when /models returns an explicit empty list; older backends omit it or 404 (null).
+      if (!mountedRef.current || !res || !Array.isArray(res.models)) return;
+      if (res.models.length === 0) {
+        setModels([]);
+        setModelsEmpty(true);
+        return;
+      }
+      setModelsEmpty(false);
+      setModels(res.models);
+      if (!modelTouchedRef.current) {
+        const initial = res.models.find((m) => m.id === res.defaultModel) ?? res.models[0]!;
+        setSelectedModel(initial.id);
+        setVaultTools(initial.defaultVault);
+      }
+    } catch {
+      // Older Foundry-only backends don't expose /models; fail silently to stay compatible.
+    }
+  }, [runtime]);
+
   React.useEffect(() => {
     let live = true;
     runtime
       .getAgent()
       .then((a) => live && setAgent(a))
       .catch((e) => live && setAgentError(errMsg(e)));
+    void refreshModels();
     void refreshConversations();
     return () => {
       live = false;
     };
-  }, [runtime, refreshConversations]);
+  }, [runtime, refreshConversations, refreshModels]);
 
   // Below 900px the inspector becomes an overlay sheet and the layout switcher disappears.
   const compact = rootWidth > 0 && rootWidth < 900;
@@ -380,6 +458,10 @@ export function useAgentChat({
 
   const uploadFiles = React.useCallback(
     async (files: File[]) => {
+      if (!canAttachFilesRef.current) {
+        setUploadError(LOCAL_FILES_ERROR);
+        return;
+      }
       for (const file of files) {
         setUploading((n) => n + 1);
         setUploadError(null);
@@ -400,13 +482,24 @@ export function useAgentChat({
     [runtime, addAttachment],
   );
 
-  const openFilePicker = React.useCallback(() => fileInputRef.current?.click(), []);
+  const openFilePicker = React.useCallback(() => {
+    if (!canAttachFilesRef.current) {
+      setUploadError(LOCAL_FILES_ERROR);
+      return;
+    }
+    fileInputRef.current?.click();
+  }, []);
 
   const handleFileInput = React.useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const files = Array.from(e.target.files ?? []);
       e.target.value = ''; // allow re-selecting the same file
-      if (files.length) void uploadFiles(files);
+      if (!files.length) return;
+      if (!canAttachFilesRef.current) {
+        setUploadError(LOCAL_FILES_ERROR);
+        return;
+      }
+      void uploadFiles(files);
     },
     [uploadFiles],
   );
@@ -415,6 +508,10 @@ export function useAgentChat({
     (e: React.DragEvent) => {
       if (!e.dataTransfer?.files?.length) return;
       e.preventDefault();
+      if (!canAttachFilesRef.current) {
+        setUploadError(LOCAL_FILES_ERROR);
+        return;
+      }
       void uploadFiles(Array.from(e.dataTransfer.files));
     },
     [uploadFiles],
@@ -599,7 +696,14 @@ export function useAgentChat({
             // First message of a new chat: create the conversation (title = first prompt),
             // then re-key everything that was parked under NEW_KEY.
             const title = text.length > 60 ? `${text.slice(0, 58)}…` : text;
-            const created = await runtime.createConversation(title);
+            const modelId = selectedModelRef.current;
+            const opt = modelId ? modelsRef.current.find((m) => m.id === modelId) ?? null : null;
+            const vt = vaultToolsRef.current;
+            // Omit options when no model catalog was loaded so Foundry-only callers stay unchanged.
+            const created =
+              modelId !== null
+                ? await runtime.createConversation(title, { model: modelId, vaultTools: vt })
+                : await runtime.createConversation(title);
             convId = created;
             loadedRef.current.add(created);
             setThreads((prev) => {
@@ -611,10 +715,22 @@ export function useAgentChat({
               return pending ? { ...rest, [created]: pending } : rest;
             });
             setQueue((prev) => prev.map((q) => (q.convId === null ? { ...q, convId: created } : q)));
-            setConversations((prev) => [
-              { id: created, title, createdAt: Date.now() / 1000 },
-              ...prev,
-            ]);
+            const summary: ConversationSummary = {
+              id: created,
+              title,
+              createdAt: Date.now() / 1000,
+              ...(modelId !== null
+                ? {
+                    model: modelId,
+                    backend:
+                      opt?.backend ?? (created.startsWith('conv_local_') ? 'local' : 'foundry'),
+                    vaultTools: vt,
+                  }
+                : created.startsWith('conv_local_')
+                  ? { backend: 'local' as const, vaultTools: vt }
+                  : {}),
+            };
+            setConversations((prev) => [summary, ...prev]);
             if (activeConvRef.current === null) setActiveConvId(created);
           }
           const target = convId;
@@ -825,6 +941,7 @@ export function useAgentChat({
   );
 
   const openMentionMenu = React.useCallback(() => {
+    if (!canAttachFilesRef.current) return;
     setDraft((prev) => `${prev}${prev && !/\s$/.test(prev) ? ' @' : '@'}`);
     setPopMode('mention');
     setActiveMenuIndex(0);
@@ -838,9 +955,29 @@ export function useAgentChat({
     setStaged([]);
   }, []);
 
+  const selectModel = React.useCallback(
+    (id: string) => {
+      modelTouchedRef.current = true;
+      setSelectedModel(id);
+      const opt = modelsRef.current.find((m) => m.id === id);
+      if (opt) {
+        setVaultTools(opt.defaultVault);
+        // Drop unsent attachments when switching to a model that rejects files (backend returns 400).
+        if (!opt.supportsFiles) clearUnsentFiles();
+      }
+      setUploadError(null);
+    },
+    [clearUnsentFiles],
+  );
+
+  const toggleVaultTools = React.useCallback(() => {
+    setVaultTools((prev) => !prev);
+  }, []);
+
   const startNewChat = React.useCallback(() => {
     setActiveConvId(null);
     clearUnsentFiles();
+    setUploadError(null);
     setPopMode(null);
     setActiveMenuIndex(0);
     setThreadError(null);
@@ -865,6 +1002,7 @@ export function useAgentChat({
     (id: string) => {
       if (id !== activeConvRef.current) clearUnsentFiles();
       setActiveConvId(id);
+      setUploadError(null);
       setPopMode(null);
       setActiveMenuIndex(0);
       setThreadError(null);
@@ -974,6 +1112,15 @@ export function useAgentChat({
     fileInputRef,
     agent,
     agentError,
+    models,
+    modelsEmpty,
+    refreshModels,
+    selectedModel,
+    selectModel,
+    vaultTools,
+    toggleVaultTools,
+    activeModelOption,
+    canAttachFiles,
     layout,
     setLayoutMode,
     effectiveHistOpen,

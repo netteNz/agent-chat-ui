@@ -13,7 +13,7 @@
  *   "slow"     ~20 s of streamed text, for scroll / "Jump to latest" testing
  */
 import type { AgentRuntime, RunHandlers } from '../features/agent-chat/runtime/adapter.ts';
-import type { AgentInfo, ConversationSummary } from '../features/agent-chat/runtime/api.ts';
+import type { AgentInfo, ConversationSummary, ModelsResponse } from '../features/agent-chat/runtime/api.ts';
 import type { UiEvent } from '../features/agent-chat/runtime/events.ts';
 import type { AgentTurn, Turn } from '../features/agent-chat/types.ts';
 
@@ -38,14 +38,57 @@ const AGENT: AgentInfo = {
   ],
 };
 
+const MODELS: ModelsResponse = {
+  defaultModel: 'foundry',
+  models: [
+    {
+      id: 'foundry',
+      label: 'Foundry Agent',
+      backend: 'foundry',
+      category: 'cloud',
+      supportsFiles: true,
+      supportsVault: true,
+      defaultVault: true,
+    },
+    {
+      id: 'qwen3-coder-30b',
+      label: 'Qwen3-Coder 30B-A3B',
+      backend: 'local',
+      category: 'coding',
+      supportsFiles: false,
+      supportsVault: true,
+      defaultVault: true,
+    },
+    {
+      id: 'foundation-sec-8b',
+      label: 'Foundation-Sec 8B',
+      backend: 'local',
+      category: 'cybersec',
+      supportsFiles: false,
+      supportsVault: true,
+      defaultVault: false,
+    },
+    {
+      id: 'qwen3guard-4b',
+      label: 'Qwen3Guard 4B',
+      backend: 'local',
+      category: 'guardrail',
+      supportsFiles: false,
+      supportsVault: false,
+      defaultVault: false,
+    },
+  ],
+};
+
 const now = () => Date.now() / 1000;
 const ago = (hours: number) => now() - hours * 3600;
 
 const CONVERSATIONS: ConversationSummary[] = [
-  { id: 'mock_c1', title: 'Why did the energy basket lag?', createdAt: ago(0.5) },
-  { id: 'mock_c2', title: 'Summarize the latest 10-K for ACME', createdAt: ago(3) },
-  { id: 'mock_c3', title: 'Rebalance drift check', createdAt: ago(26) },
-  { id: 'mock_c4', title: 'Q3 exposure by sector', createdAt: ago(80) },
+  { id: 'mock_c1', title: 'Why did the energy basket lag?', createdAt: ago(0.5), model: 'foundry', backend: 'foundry', vaultTools: true },
+  { id: 'conv_local_mock1', title: 'Refactor SSE reconnect loop', createdAt: ago(1.5), model: 'qwen3-coder-30b', backend: 'local', vaultTools: true },
+  { id: 'mock_c2', title: 'Summarize the latest 10-K for ACME', createdAt: ago(3), model: 'foundry', backend: 'foundry', vaultTools: true },
+  { id: 'mock_c3', title: 'Rebalance drift check', createdAt: ago(26), model: 'foundry', backend: 'foundry', vaultTools: true },
+  { id: 'mock_c4', title: 'Q3 exposure by sector', createdAt: ago(80), model: 'foundry', backend: 'foundry', vaultTools: true },
 ];
 
 const ANSWER = `Energy lagged mainly because of **two** things:
@@ -76,6 +119,22 @@ const SEEDED_THREAD: Turn[] = [
     approvals: [],
     consents: [],
     text: ANSWER,
+    citations: [],
+  } satisfies AgentTurn,
+];
+
+const LOCAL_SEEDED_THREAD: Turn[] = [
+  { id: 'mlu1', role: 'user', time: '08:40', text: 'Refactor the SSE reconnect loop to guard against duplicate seqs.', files: [], context: [] },
+  {
+    id: 'mla1',
+    role: 'agent',
+    time: '08:40',
+    status: 'completed',
+    reasoning: { text: '', live: false },
+    tools: [],
+    approvals: [],
+    consents: [],
+    text: 'Keep a `lastSeq` cursor outside the reconnect handler and ignore any event with `ev.seq <= lastSeq`.',
     citations: [],
   } satisfies AgentTurn,
 ];
@@ -209,7 +268,10 @@ interface MockRun {
 export function createMockRuntime(): AgentRuntime {
   const runs = new Map<string, MockRun>();
   const conversations = [...CONVERSATIONS];
-  const threads: Record<string, Turn[]> = { mock_c1: SEEDED_THREAD };
+  const threads: Record<string, Turn[]> = {
+    mock_c1: SEEDED_THREAD,
+    conv_local_mock1: LOCAL_SEEDED_THREAD,
+  };
   let runCounter = 0;
   let convCounter = 0;
   let lastAt = 0;
@@ -246,10 +308,22 @@ export function createMockRuntime(): AgentRuntime {
 
   return {
     getAgent: async () => AGENT,
+    listModels: async () => MODELS,
     listConversations: async () => [...conversations],
-    createConversation: async (title) => {
-      const id = `mock_new${(convCounter += 1)}`;
-      conversations.unshift({ id, title: title ?? 'Untitled', createdAt: now() });
+    createConversation: async (title, options) => {
+      const opt = options?.model ? MODELS.models.find((m) => m.id === options.model) : undefined;
+      const isLocal = opt?.backend === 'local';
+      const id = isLocal
+        ? `conv_local_mock${(convCounter += 1)}`
+        : `mock_new${(convCounter += 1)}`;
+      conversations.unshift({
+        id,
+        title: title ?? 'Untitled',
+        createdAt: now(),
+        model: opt?.id ?? options?.model ?? 'foundry',
+        backend: isLocal ? 'local' : 'foundry',
+        vaultTools: options?.vaultTools ?? opt?.defaultVault ?? true,
+      });
       return id;
     },
     loadThread: async (id) => threads[id] ?? [],

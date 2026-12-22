@@ -50,3 +50,44 @@ describe('approve conflict handling', () => {
     await expect(createHttpRuntime().approve('r', 'a', true)).rejects.toMatchObject({ status: 409 });
   });
 });
+
+describe('multi-model API helpers', () => {
+  it('calls GET /models without CSRF header and sends optional model/vaultTools on createConversation', async () => {
+    const fn = stubFetch();
+    await api.listModels();
+    expect(fn).toHaveBeenLastCalledWith('/api/models', expect.objectContaining({ headers: expect.any(Headers) }));
+    expect(headersOf(fn).get('X-Agent-Client')).toBeNull();
+
+    fn.mockClear();
+    await api.createConversation('Code help', { model: 'qwen3-coder-30b', vaultTools: false });
+    const bodyWithOpts = JSON.parse(
+      String((fn.mock.calls[0] as unknown as [string, RequestInit])[1].body),
+    ) as Record<string, unknown>;
+    expect(bodyWithOpts).toEqual({
+      title: 'Code help',
+      model: 'qwen3-coder-30b',
+      vaultTools: false,
+    });
+
+    fn.mockClear();
+    await api.createConversation('Plain chat');
+    const plainBody = JSON.parse(
+      String((fn.mock.calls[0] as unknown as [string, RequestInit])[1].body),
+    ) as Record<string, unknown>;
+    expect(plainBody).toEqual({ title: 'Plain chat' });
+  });
+
+  it('returns null from runtime.listModels on 404 and rethrows other errors', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ message: 'Not Found' }), { status: 404 })),
+    );
+    await expect(createHttpRuntime().listModels?.()).resolves.toBeNull();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ message: 'boom' }), { status: 500 })),
+    );
+    await expect(createHttpRuntime().listModels?.()).rejects.toMatchObject({ status: 500 });
+  });
+});

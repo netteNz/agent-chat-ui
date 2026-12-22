@@ -119,6 +119,9 @@ export interface ConversationItemData {
   id: string;
   title: string;
   createdAt?: number | null;
+  model?: string;
+  backend?: 'foundry' | 'local';
+  vaultTools?: boolean;
 }
 
 export interface ConversationSection {

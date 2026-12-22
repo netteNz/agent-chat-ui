@@ -1,3 +1,4 @@
+import React from 'react';
 import { Button } from '../../components/core/Button.tsx';
 import { Icon } from '../../components/core/Icon.tsx';
 import { IconButton } from '../../components/core/IconButton.tsx';
@@ -7,11 +8,13 @@ import {
   SectionLabel,
 } from '../../components/panes/ConversationItem.tsx';
 import { PaneHeader } from '../../components/panes/PaneHeader.tsx';
+import type { ModelOption } from './runtime/api.ts';
 import type { ConversationSection } from './types.ts';
 
 export interface HistoryPaneProps {
   activeConvId: string;
   sections: ConversationSection[];
+  models?: ModelOption[];
   search: string;
   runningConvIds: string[];
   agentName: string;
@@ -30,6 +33,7 @@ const NEW_CHAT_KEY =
 export function HistoryPane({
   activeConvId,
   sections,
+  models = [],
   search,
   runningConvIds,
   agentName,
@@ -40,6 +44,10 @@ export function HistoryPane({
   onCollapse,
   onRetry,
 }: HistoryPaneProps) {
+  const modelLabels = React.useMemo(
+    () => new Map(models.map((m) => [m.id, m.label])),
+    [models],
+  );
   return (
     <aside
       aria-label="Conversations"
@@ -101,15 +109,21 @@ export function HistoryPane({
         {sections.map((sec) => (
           <div key={sec.section}>
             <SectionLabel>{sec.section}</SectionLabel>
-            {sec.items.map((item) => (
-              <ConversationItem
-                key={item.id}
-                title={item.title}
-                active={item.id === activeConvId}
-                running={runningConvIds.includes(item.id)}
-                onClick={() => onSelectConv(item.id)}
-              />
-            ))}
+            {sec.items.map((item) => {
+              const isLocal = item.backend === 'local' || item.id.startsWith('conv_local_');
+              const subtitle =
+                isLocal && item.model ? (modelLabels.get(item.model) ?? item.model) : undefined;
+              return (
+                <ConversationItem
+                  key={item.id}
+                  title={item.title}
+                  subtitle={subtitle}
+                  active={item.id === activeConvId}
+                  running={runningConvIds.includes(item.id)}
+                  onClick={() => onSelectConv(item.id)}
+                />
+              );
+            })}
           </div>
         ))}
 
