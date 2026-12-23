@@ -1,8 +1,9 @@
+import type React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { AgentChat } from '../features/agent-chat/AgentChat.tsx';
-import type { ModelsResponse } from '../features/agent-chat/runtime/api.ts';
+import type { ModelOption, ModelsResponse, UploadedFile } from '../features/agent-chat/runtime/api.ts';
 import type { Turn } from '../features/agent-chat/types.ts';
 import { createFakeRuntime } from './fakeRuntime.ts';
 
@@ -265,5 +266,263 @@ describe('AgentChat local multi-model routing', () => {
       expect(liveSpeed.nextElementSibling).toHaveTextContent('100.0 tok/s');
     });
     expect(within(inspector).getByText('Qwen3-Coder 30B-A3B')).toBeInTheDocument();
+  });
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+type Fake = ReturnType<typeof createFakeRuntime>;
+const [FOUNDRY, CODER, SEC] = SAMPLE_MODELS.models as [ModelOption, ModelOption, ModelOption];
+const CLOUD_CHAT = { id: 'conv_cloud', title: 'Cloud chat', createdAt: Date.now() / 1000 };
+const NO_MODELS_FILES = 'File attachments aren’t available because no models are available.';
+const EMPTY_NOTICE = 'No local models available. Start the local model router and retry.';
+
+/** Hold every upload open until the test settles it. */
+function holdUploads(fake: Fake) {
+  const pending: { name: string; done: ReturnType<typeof deferred<UploadedFile>> }[] = [];
+  vi.mocked(fake.runtime.uploadFile).mockImplementation((file: File) => {
+    const done = deferred<UploadedFile>();
+    pending.push({ name: file.name, done });
+    return done.promise;
+  });
+  return {
+    succeed: (i = 0) =>
+      act(async () => {
+        const { name, done } = pending[i]!;
+        done.resolve({ id: `file-${name}`, filename: name, bytes: 1 });
+      }),
+    fail: (i = 0) => act(async () => pending[i]!.done.reject(new Error('boom'))),
+  };
+}
+
+const twoFiles = () => [new File(['a'], 'a.csv'), new File(['b'], 'b.csv')];
+const chip = (name: string) => screen.queryByRole('button', { name: `Remove ${name}` });
+/** A new runtime identity re-runs the bootstrap effect, which refreshes the model list. */
+const refresh = (rerender: (ui: React.ReactElement) => void, fake: Fake) =>
+  act(async () => rerender(<AgentChat runtime={{ ...fake.runtime }} />));
+
+describe('uploads that outlive the chat they were added in', () => {
+  it.each(['succeed', 'fail'] as const)(
+    'discards a pending upload after a model switch and stops the batch (%s)',
+    async (outcome) => {
+      const user = userEvent.setup();
+      const fake = createFakeRuntime({ models: SAMPLE_MODELS });
+      const uploads = holdUploads(fake);
+      render(<AgentChat runtime={fake.runtime} />);
+      await ready();
+      const select = await screen.findByLabelText('Model');
+
+      await user.upload(screen.getByLabelText('Upload files'), twoFiles());
+      await user.selectOptions(select, CODER.id);
+      await uploads[outcome]();
+
+      expect(chip('a.csv')).not.toBeInTheDocument();
+      expect(screen.getByRole('alert')).toHaveTextContent('File attachments aren’t supported on local models.');
+      expect(fake.runtime.uploadFile).toHaveBeenCalledTimes(1);
+      await user.click(screen.getByRole('button', { name: /New chat/ }));
+      expect(screen.queryByText(/Uploading/)).not.toBeInTheDocument();
+    },
+  );
+
+  it.each(['succeed', 'fail'] as const)(
+    'discards a pending upload after a conversation switch and stops the batch (%s)',
+    async (outcome) => {
+      const user = userEvent.setup();
+      const fake = createFakeRuntime({ models: SAMPLE_MODELS, conversations: [CLOUD_CHAT] });
+      const uploads = holdUploads(fake);
+      render(<AgentChat runtime={fake.runtime} />);
+      await ready();
+
+      await user.upload(screen.getByLabelText('Upload files'), twoFiles());
+      await user.click(await screen.findByRole('button', { name: /Cloud chat/ }));
+      await uploads[outcome]();
+
+      expect(chip('a.csv')).not.toBeInTheDocument();
+      expect(screen.getByRole('alert')).toHaveTextContent('a.csv wasn’t attached because you switched chats.');
+      expect(fake.runtime.uploadFile).toHaveBeenCalledTimes(1);
+      await user.click(screen.getByRole('button', { name: /New chat/ }));
+      expect(screen.queryByText(/Uploading/)).not.toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    ['a local default model', { defaultModel: CODER.id, models: SAMPLE_MODELS.models }, /supported on local models/],
+    ['an empty model list', { defaultModel: '', models: [] }, /no models are available/],
+  ])('discards an upload started before models loaded with %s', async (_name, response, message) => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime({ models: SAMPLE_MODELS });
+    const models = deferred<ModelsResponse>();
+    vi.mocked(fake.runtime.listModels!).mockReturnValue(models.promise);
+    const uploads = holdUploads(fake);
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+
+    await user.upload(screen.getByLabelText('Upload files'), twoFiles());
+    await act(async () => models.resolve(response));
+    await uploads.succeed();
+
+    expect(chip('a.csv')).not.toBeInTheDocument();
+    expect(screen.getByText(message, { selector: 'span.break-words' })).toBeInTheDocument();
+    expect(fake.runtime.uploadFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps an upload pending across a send and the new conversation gaining its id', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime({ models: SAMPLE_MODELS });
+    const uploads = holdUploads(fake);
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+
+    await user.upload(screen.getByLabelText('Upload files'), twoFiles());
+    await user.type(screen.getByPlaceholderText(/^Message the agent/), 'Go{Enter}');
+    await waitFor(() => expect(fake.runs.length).toBe(1));
+    await uploads.succeed(0);
+    await uploads.succeed(1);
+
+    expect(chip('a.csv')).toBeInTheDocument();
+    expect(chip('b.csv')).toBeInTheDocument();
+    expect(screen.queryByText(/Uploading/)).not.toBeInTheDocument();
+  });
+});
+
+describe('model list refresh', () => {
+  it('shows a load error with Retry and recovers', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime({ models: new Error('boom') });
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Couldn’t load models: boom');
+    vi.mocked(fake.runtime.listModels!).mockResolvedValueOnce(SAMPLE_MODELS);
+    await user.click(within(alert).getByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByLabelText('Model')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('shows no notice when the backend has no models endpoint', async () => {
+    const fake = createFakeRuntime({ models: null });
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+
+    await waitFor(() => expect(fake.runtime.listModels).toHaveBeenCalled());
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Attach file' })).toBeEnabled();
+  });
+
+  it.each(['resolves', 'rejects'] as const)('ignores an out-of-order response that %s', async (outcome) => {
+    const fake = createFakeRuntime({ models: SAMPLE_MODELS });
+    const first = deferred<ModelsResponse>();
+    vi.mocked(fake.runtime.listModels!).mockReturnValueOnce(first.promise);
+    const { rerender } = render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    await refresh(rerender, fake);
+    expect(screen.getByLabelText('Model')).toBeInTheDocument();
+
+    await act(async () => {
+      if (outcome === 'resolves') first.resolve({ defaultModel: '', models: [] });
+      else first.reject(new Error('late'));
+    });
+
+    expect(screen.getByLabelText('Model')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('falls back with the vault default when the selected model disappears', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime({ models: SAMPLE_MODELS });
+    const { rerender } = render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    await user.selectOptions(await screen.findByLabelText('Model'), SEC.id);
+
+    vi.mocked(fake.runtime.listModels!).mockResolvedValueOnce({ defaultModel: CODER.id, models: [FOUNDRY, CODER] });
+    await refresh(rerender, fake);
+    expect(screen.getByTestId('active-model-badge')).toHaveTextContent(CODER.label);
+    expect(screen.getByRole('button', { name: 'Vault tools: On' })).toBeInTheDocument();
+
+    // The fallback wasn't the user's pick, so the server default is followed again.
+    await refresh(rerender, fake);
+    expect(screen.getByTestId('active-model-badge')).toHaveTextContent(FOUNDRY.label);
+  });
+
+  it('keeps a manual vault toggle when the selected model survives', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime({ models: SAMPLE_MODELS });
+    const { rerender } = render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    await user.click(await screen.findByRole('button', { name: 'Vault tools: On' }));
+
+    await refresh(rerender, fake);
+    expect(screen.getByRole('button', { name: 'Vault tools: Off' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['clears unsent chips on a new chat', false],
+    ['keeps an open conversation’s chips', true],
+  ])('when it newly selects a model without file support, %s', async (_name, inConversation) => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime({ models: SAMPLE_MODELS, conversations: [CLOUD_CHAT] });
+    const { rerender } = render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    if (inConversation) await user.click(await screen.findByRole('button', { name: /Cloud chat/ }));
+    await user.upload(screen.getByLabelText('Upload files'), new File(['a'], 'a.csv'));
+    expect(chip('a.csv')).toBeInTheDocument();
+
+    vi.mocked(fake.runtime.listModels!).mockResolvedValueOnce({ ...SAMPLE_MODELS, defaultModel: CODER.id });
+    await refresh(rerender, fake);
+    if (inConversation) expect(chip('a.csv')).toBeInTheDocument();
+    else expect(chip('a.csv')).not.toBeInTheDocument();
+  });
+});
+
+describe('empty model list', () => {
+  it('disables attaching on new chats only', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime({ models: { defaultModel: '', models: [] }, conversations: [CLOUD_CHAT] });
+    const { container } = render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    await screen.findByText(EMPTY_NOTICE);
+
+    const blocked = screen.getAllByRole('button', { name: "File attachments aren't available: no models" });
+    expect(blocked).toHaveLength(2);
+    for (const btn of blocked) expect(btn).toBeDisabled();
+    const inspector = screen.getByLabelText('Inspector');
+    await user.click(within(inspector).getByRole('tab', { name: /Files/ }));
+    expect(within(inspector).getByRole('button', { name: 'Upload' })).toBeDisabled();
+    expect(within(inspector).getByText(NO_MODELS_FILES)).toBeInTheDocument();
+    expect(within(inspector).queryByText(/Switch to a model/)).not.toBeInTheDocument();
+
+    fireEvent.drop(container.firstElementChild!, {
+      dataTransfer: { files: [new File(['x'], 'x.pdf')], types: ['Files'] },
+    });
+    expect(screen.getByText(NO_MODELS_FILES, { selector: 'span.break-words' })).toBeInTheDocument();
+    expect(fake.runtime.uploadFile).not.toHaveBeenCalled();
+
+    await user.click(await screen.findByRole('button', { name: /Cloud chat/ }));
+    expect(screen.getByRole('button', { name: 'Attach file' })).toBeEnabled();
+  });
+
+  it('stays disabled after a failed Retry', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime({ models: { defaultModel: '', models: [] } });
+    render(<AgentChat runtime={fake.runtime} />);
+    await ready();
+    const empty = await screen.findByRole('alert');
+
+    vi.mocked(fake.runtime.listModels!).mockRejectedValueOnce(new Error('boom'));
+    await user.click(within(empty).getByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByText(/Couldn’t load models: boom/)).toBeInTheDocument();
+    expect(screen.queryByText(EMPTY_NOTICE)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Attach file' })).not.toBeInTheDocument();
   });
 });

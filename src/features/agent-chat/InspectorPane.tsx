@@ -22,6 +22,8 @@ export interface InspectorPaneProps {
   traceTurn: AgentTurn | null;
   activeModelLabel?: string | null;
   canAttachFiles?: boolean;
+  /** Attaching is blocked because no models exist, not because of the current one. */
+  noModels?: boolean;
   fullscreen: boolean;
   onToggleFullscreen: () => void;
   onClose: () => void;
@@ -150,6 +152,7 @@ export function InspectorPane({
   traceTurn,
   activeModelLabel = null,
   canAttachFiles = true,
+  noModels = false,
   fullscreen,
   onToggleFullscreen,
   onClose,
@@ -420,7 +423,9 @@ export function InspectorPane({
               role="status"
               className="flex-none px-4 py-2 border-b border-rule text-meta text-text-muted"
             >
-              File attachments aren’t supported on local models.
+              {noModels
+                ? 'File attachments aren’t available because no models are available.'
+                : 'File attachments aren’t supported on local models.'}
             </div>
           )}
 
@@ -446,7 +451,9 @@ export function InspectorPane({
                 <span>
                   {canAttachFiles
                     ? 'Upload with the button above, the paperclip, or by dropping files here.'
-                    : 'Switch to a model that supports files to upload attachments.'}
+                    : noModels
+                      ? 'Start the local model router and retry to upload attachments.'
+                      : 'Switch to a model that supports files to upload attachments.'}
                 </span>
               </div>
             )}

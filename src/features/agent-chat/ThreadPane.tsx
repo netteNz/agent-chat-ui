@@ -67,6 +67,10 @@ export interface ThreadPaneProps {
   agentError: string | null;
   models: ModelOption[];
   modelsEmpty: boolean;
+  /** Last /models failure; the previous model list stays in use. */
+  modelsError: string | null;
+  /** Attaching is blocked because there are no models at all. */
+  noModels: boolean;
   onRetryModels: () => void;
   selectedModel: string | null;
   onSelectModel: (id: string) => void;
@@ -157,6 +161,8 @@ export function ThreadPane({
   agentError,
   models,
   modelsEmpty,
+  modelsError,
+  noModels,
   onRetryModels,
   selectedModel,
   onSelectModel,
@@ -389,10 +395,15 @@ export function ThreadPane({
                 )}
               </div>
 
-              {isNewChat && modelsEmpty && (
+              {/* A load error replaces the empty notice; an unreachable backend already has its own. */}
+              {isNewChat && (modelsEmpty || (modelsError && !agentError)) && (
                 <Notice>
                   <span className="flex flex-wrap items-center gap-2">
-                    <span>No local models available. Start the local model router and retry.</span>
+                    <span>
+                      {modelsError && !agentError
+                        ? `Couldn’t load models: ${modelsError}`
+                        : 'No local models available. Start the local model router and retry.'}
+                    </span>
                     <Button variant="link" size="sm" onClick={onRetryModels}>
                       Retry
                     </Button>
@@ -562,6 +573,7 @@ export function ThreadPane({
             onAttach={onAttach}
             onMention={onMention}
             canAttach={canAttachFiles}
+            noModels={noModels}
             disclaimer={`${agentName} can make mistakes. Verify important information.`}
             menu={
               popMode && menuItems.length > 0 ? (

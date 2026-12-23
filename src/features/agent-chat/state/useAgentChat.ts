@@ -42,6 +42,7 @@ function closeFailed(t: AgentTurn, message: string): AgentTurn {
 /** Thread key for a conversation that doesn't exist server-side yet. */
 const NEW_KEY = '__new__';
 const LOCAL_FILES_ERROR = 'File attachments aren’t supported on local models.';
+const NO_MODELS_FILES_ERROR = 'File attachments aren’t available because no models are available.';
 
 let defaultRuntime: AgentRuntime | undefined;
 const getDefaultRuntime = () => (defaultRuntime ??= createHttpRuntime());
@@ -106,6 +107,7 @@ export function useAgentChat({
   const [agentError, setAgentError] = React.useState<string | null>(null);
   const [models, setModels] = React.useState<ModelOption[]>([]);
   const [modelsEmpty, setModelsEmpty] = React.useState<boolean>(false);
+  const [modelsError, setModelsError] = React.useState<string | null>(null);
   const [selectedModel, setSelectedModel] = React.useState<string | null>(null);
   const [vaultTools, setVaultTools] = React.useState<boolean>(true);
   const [conversations, setConversations] = React.useState<ConversationSummary[]>([]);
@@ -155,6 +157,10 @@ export function useAgentChat({
   const vaultToolsRef = React.useRef<boolean>(vaultTools);
   const modelTouchedRef = React.useRef<boolean>(false);
   const canAttachFilesRef = React.useRef<boolean>(true);
+  const filesBlockedErrorRef = React.useRef<string>(LOCAL_FILES_ERROR);
+  // Bumped whenever unsent files are dropped; an upload from an older epoch is discarded.
+  const uploadEpochRef = React.useRef(0);
+  const modelsSeqRef = React.useRef(0);
   const copyTimerRef = React.useRef<number | null>(null);
   const queueTimersRef = React.useRef<Set<number>>(new Set());
   const mountedRef = React.useRef(true);
@@ -205,8 +211,12 @@ export function useAgentChat({
     return models.find((m) => m.backend === 'foundry') ?? null;
   }, [activeConvId, activeConv, models, selectedModel]);
 
-  const canAttachFiles = activeModelOption ? activeModelOption.supportsFiles : true;
+  // With no model option, only a new chat against an explicitly empty model list is blocked:
+  // Foundry-only backends, open conversations and the pre-load state stay enabled.
+  const canAttachFiles = activeModelOption?.supportsFiles ?? (activeConvId !== null || !modelsEmpty);
+  const noModels = !canAttachFiles && !activeModelOption;
   canAttachFilesRef.current = canAttachFiles;
+  filesBlockedErrorRef.current = noModels ? NO_MODELS_FILES_ERROR : LOCAL_FILES_ERROR;
 
   const turnsKey = activeConvId ?? NEW_KEY;
   const turns: Turn[] = React.useMemo(() => threads[turnsKey] ?? [], [threads, turnsKey]);
@@ -341,11 +351,23 @@ export function useAgentChat({
     }
   }, [runtime]);
 
+  /** Unsent attachments belong to the conversation they were added in; never carry them over. */
+  const clearUnsentFiles = React.useCallback(() => {
+    uploadEpochRef.current += 1;
+    setAttachments([]);
+    setStaged([]);
+  }, []);
+
   const refreshModels = React.useCallback(async () => {
+    // Only the latest request may apply, so a slow older response can't overwrite a newer one.
+    const seq = ++modelsSeqRef.current;
+    const stale = () => !mountedRef.current || seq !== modelsSeqRef.current;
     try {
       const res = await runtime.listModels?.();
+      if (stale()) return;
+      setModelsError(null);
       // Only mark empty when /models returns an explicit empty list; older backends omit it or 404 (null).
-      if (!mountedRef.current || !res || !Array.isArray(res.models)) return;
+      if (!res || !Array.isArray(res.models)) return;
       if (res.models.length === 0) {
         setModels([]);
         setModelsEmpty(true);
@@ -353,15 +375,27 @@ export function useAgentChat({
       }
       setModelsEmpty(false);
       setModels(res.models);
-      if (!modelTouchedRef.current) {
-        const initial = res.models.find((m) => m.id === res.defaultModel) ?? res.models[0]!;
-        setSelectedModel(initial.id);
-        setVaultTools(initial.defaultVault);
-      }
-    } catch {
-      // Older Foundry-only backends don't expose /models; fail silently to stay compatible.
+
+      const current = selectedModelRef.current;
+      const kept = res.models.find((m) => m.id === current);
+      // A user's pick wins while it exists; otherwise follow the server default.
+      const next =
+        (modelTouchedRef.current ? kept : undefined) ??
+        res.models.find((m) => m.id === res.defaultModel) ??
+        res.models[0]!;
+      if (!kept) modelTouchedRef.current = false;
+      // Same selection: leave the vault toggle alone, it may have been flipped by hand.
+      if (next.id === current) return;
+      selectedModelRef.current = next.id;
+      setSelectedModel(next.id);
+      setVaultTools(next.defaultVault);
+      // New chat only: chips in an open conversation don't depend on the picker.
+      if (!next.supportsFiles && activeConvRef.current === null) clearUnsentFiles();
+    } catch (e) {
+      // Keep the last good list (and modelsEmpty); a failed Retry must not re-enable attaching.
+      if (!stale()) setModelsError(errMsg(e));
     }
-  }, [runtime]);
+  }, [runtime, clearUnsentFiles]);
 
   React.useEffect(() => {
     let live = true;
@@ -459,21 +493,41 @@ export function useAgentChat({
   const uploadFiles = React.useCallback(
     async (files: File[]) => {
       if (!canAttachFilesRef.current) {
-        setUploadError(LOCAL_FILES_ERROR);
+        setUploadError(filesBlockedErrorRef.current);
         return;
       }
+      // One epoch per batch: once the chat or model changes, the remaining files are dropped too.
+      const epoch = uploadEpochRef.current;
+      // canAttachFiles is checked too: an upload can start before the model list has loaded.
+      const discarded = () => epoch !== uploadEpochRef.current || !canAttachFilesRef.current;
+      const reportDiscard = (name: string) =>
+        setUploadError(
+          canAttachFilesRef.current
+            ? `${name} wasn’t attached because you switched chats.`
+            : filesBlockedErrorRef.current,
+        );
       for (const file of files) {
         setUploading((n) => n + 1);
         setUploadError(null);
         try {
           const up = await runtime.uploadFile(file);
           if (mountedRef.current) {
+            if (discarded()) {
+              reportDiscard(file.name);
+              return; // `finally` still settles the counter
+            }
             const f = { id: up.id, filename: up.filename };
             setStaged((prev) => (prev.some((x) => x.id === f.id) ? prev : [...prev, f]));
             addAttachment(f);
           }
         } catch (e) {
-          if (mountedRef.current) setUploadError(`${file.name}: ${errMsg(e)}`);
+          if (mountedRef.current) {
+            if (discarded()) {
+              reportDiscard(file.name);
+              return;
+            }
+            setUploadError(`${file.name}: ${errMsg(e)}`);
+          }
         } finally {
           if (mountedRef.current) setUploading((n) => n - 1);
         }
@@ -484,7 +538,7 @@ export function useAgentChat({
 
   const openFilePicker = React.useCallback(() => {
     if (!canAttachFilesRef.current) {
-      setUploadError(LOCAL_FILES_ERROR);
+      setUploadError(filesBlockedErrorRef.current);
       return;
     }
     fileInputRef.current?.click();
@@ -496,7 +550,7 @@ export function useAgentChat({
       e.target.value = ''; // allow re-selecting the same file
       if (!files.length) return;
       if (!canAttachFilesRef.current) {
-        setUploadError(LOCAL_FILES_ERROR);
+        setUploadError(filesBlockedErrorRef.current);
         return;
       }
       void uploadFiles(files);
@@ -509,7 +563,7 @@ export function useAgentChat({
       if (!e.dataTransfer?.files?.length) return;
       e.preventDefault();
       if (!canAttachFilesRef.current) {
-        setUploadError(LOCAL_FILES_ERROR);
+        setUploadError(filesBlockedErrorRef.current);
         return;
       }
       void uploadFiles(Array.from(e.dataTransfer.files));
@@ -949,12 +1003,6 @@ export function useAgentChat({
   }, [focusComposer]);
 
   // ---- conversations ------------------------------------------------------
-  /** Unsent attachments belong to the conversation they were added in; never carry them over. */
-  const clearUnsentFiles = React.useCallback(() => {
-    setAttachments([]);
-    setStaged([]);
-  }, []);
-
   const selectModel = React.useCallback(
     (id: string) => {
       modelTouchedRef.current = true;
@@ -1114,6 +1162,8 @@ export function useAgentChat({
     agentError,
     models,
     modelsEmpty,
+    modelsError,
+    noModels,
     refreshModels,
     selectedModel,
     selectModel,
