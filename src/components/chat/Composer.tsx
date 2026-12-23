@@ -23,6 +23,10 @@ export interface ComposerProps {
   onRunQueued?: (index: number) => void;
   onAttach?: () => void;
   onMention?: () => void;
+  /** False on local models where file attachments are rejected by the backend. */
+  canAttach?: boolean;
+  /** Attaching is blocked because no models exist, not because of the current one. */
+  noModels?: boolean;
   onCommand?: () => void;
   /** Data-source scope shown in the toolbar; null hides it. */
   source?: string | null;
@@ -54,6 +58,8 @@ export function Composer({
   onRunQueued,
   onAttach,
   onMention,
+  canAttach = true,
+  noModels = false,
   onCommand,
   source = null,
   placeholder,
@@ -68,6 +74,9 @@ export function Composer({
   const internalRef = React.useRef<HTMLTextAreaElement | null>(null);
   const taRef = textareaRef ?? internalRef;
   const canSend = value.trim().length > 0;
+  const blockedLabel = noModels
+    ? "File attachments aren't available: no models"
+    : "File attachments aren't supported on local models";
 
   const grow = React.useCallback((el: HTMLTextAreaElement | null) => {
     if (!el) return;
@@ -175,16 +184,24 @@ export function Composer({
             placeholder ||
             (running
               ? 'Add a follow-up. It runs when this step finishes.'
-              : 'Message the agent. @ to mention an uploaded file')
+              : canAttach
+                ? 'Message the agent. @ to mention an uploaded file'
+                : 'Message the agent')
           }
           className="w-full min-h-[50px] max-h-[200px] resize-none bg-transparent border-0 outline-none text-fg-1 font-sans text-body leading-[1.55] pt-[13px] px-[14px] pb-1"
         />
 
         <div className="flex items-center gap-[2px] px-2 pt-[6px] pb-2 min-w-0 overflow-hidden">
-          <IconButton icon="paperclip" label="Attach file" onClick={onAttach} />
+          <IconButton
+            icon="paperclip"
+            label={canAttach ? 'Attach file' : blockedLabel}
+            disabled={!canAttach}
+            onClick={onAttach}
+          />
           <IconButton
             icon="at-sign"
-            label="Mention an uploaded file"
+            label={canAttach ? 'Mention an uploaded file' : blockedLabel}
+            disabled={!canAttach}
             onClick={onMention}
           />
           {onCommand && <IconButton icon="square-slash" label="Commands" onClick={onCommand} />}

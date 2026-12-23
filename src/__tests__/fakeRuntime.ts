@@ -1,5 +1,5 @@
 import { vi } from 'vitest';
-import type { AgentInfo, ConversationSummary } from '../features/agent-chat/runtime/api.ts';
+import type { AgentInfo, ConversationSummary, ModelsResponse } from '../features/agent-chat/runtime/api.ts';
 import type { AgentRuntime, RunHandlers } from '../features/agent-chat/runtime/adapter.ts';
 import type { UiEvent } from '../features/agent-chat/runtime/events.ts';
 import type { Turn } from '../features/agent-chat/types.ts';
@@ -26,6 +26,7 @@ export interface FakeRun {
 export function createFakeRuntime(
   init: {
     agent?: AgentInfo | Error;
+    models?: ModelsResponse | null | Error;
     conversations?: ConversationSummary[];
     threads?: Record<string, Turn[]>;
     activeRuns?: Record<string, { id: string; log: DraftEvent[] }>;
@@ -82,12 +83,43 @@ export function createFakeRuntime(
       if (a instanceof Error) throw a;
       return a;
     }),
+    // Omit listModels when init.models isn't passed so existing Foundry-only tests stay unchanged.
+    ...(init.models === undefined
+      ? {}
+      : {
+          listModels: vi.fn(async () => {
+            if (init.models instanceof Error) throw init.models;
+            return init.models ?? null;
+          }),
+        }),
     listConversations: vi.fn(async () => [...conversations]),
-    createConversation: vi.fn(async (title?: string) => {
-      const id = `conv_new${(convCounter += 1)}`;
-      conversations.unshift({ id, title: title ?? 'Untitled', createdAt: clock.t });
-      return id;
-    }),
+    createConversation: vi.fn(
+      async (title?: string, options?: { model?: string; vaultTools?: boolean }) => {
+        const modelOpt =
+          options?.model && init.models && !(init.models instanceof Error)
+            ? init.models.models.find((m) => m.id === options.model)
+            : undefined;
+        const isLocal =
+          modelOpt?.backend === 'local' ||
+          Boolean(options?.model && options.model !== 'foundry');
+        const id = isLocal
+          ? `conv_local_new${(convCounter += 1)}`
+          : `conv_new${(convCounter += 1)}`;
+        conversations.unshift({
+          id,
+          title: title ?? 'Untitled',
+          createdAt: clock.t,
+          ...(options?.model
+            ? {
+                model: options.model,
+                backend: isLocal ? 'local' : 'foundry',
+                vaultTools: options.vaultTools,
+              }
+            : {}),
+        });
+        return id;
+      },
+    ),
     loadThread: vi.fn(async (id: string) => threads[id] ?? []),
     activeRun: vi.fn(async (id: string) => {
       const a = init.activeRuns?.[id];

@@ -3,6 +3,8 @@ import { Icon } from '../core/Icon.tsx';
 
 export interface ConversationItemProps {
   title: string;
+  /** Optional secondary line (e.g. local model label). */
+  subtitle?: string;
   active?: boolean;
   /** Shows a spinner while an agent run is in progress in this chat. */
   running?: boolean;
@@ -15,6 +17,7 @@ export interface ConversationItemProps {
 
 export function ConversationItem({
   title,
+  subtitle,
   active = false,
   running = false,
   count,
@@ -25,7 +28,7 @@ export function ConversationItem({
     <button
       type="button"
       onClick={onClick}
-      title={title}
+      title={subtitle ? `${title} (${subtitle})` : title}
       className={[
         'focus-inset flex items-center w-full min-h-[32px] rounded-md border-0 cursor-pointer text-left font-sans text-ui transition-colors duration-(--dur-fast)',
         icon ? 'gap-[10px] px-2 h-[32px]' : 'gap-2 px-2 py-[6px]',
@@ -35,7 +38,14 @@ export function ConversationItem({
       ].join(' ')}
     >
       {icon && <Icon name={icon} size={15} color="var(--text-label)" />}
-      <span className="flex-1 min-w-0 truncate">{title}</span>
+      {subtitle ? (
+        <span className="flex-1 min-w-0 flex flex-col gap-[2px]">
+          <span className="truncate">{title}</span>
+          <span className="text-meta font-normal text-text-muted truncate">{subtitle}</span>
+        </span>
+      ) : (
+        <span className="flex-1 min-w-0 truncate">{title}</span>
+      )}
       {running && <Icon name="loader-circle" size={13} spin color="var(--accent)" />}
       {count != null && (
         <span className="text-meta text-text-faint tabular-nums">{count}</span>

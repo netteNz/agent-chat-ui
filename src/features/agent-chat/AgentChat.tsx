@@ -86,6 +86,7 @@ export function AgentChat({
         <HistoryPane
           activeConvId={chat.activeConvId ?? ''}
           sections={chat.conversationSections}
+          models={chat.models}
           search={chat.convSearch}
           runningConvIds={chat.runningConvIds}
           agentName={agentName}
@@ -102,6 +103,17 @@ export function AgentChat({
         <ThreadPane
           agent={chat.agent}
           agentError={chat.agentError}
+          models={chat.models}
+          modelsEmpty={chat.modelsEmpty}
+          modelsError={chat.modelsError}
+          noModels={chat.noModels}
+          onRetryModels={() => void chat.refreshModels()}
+          selectedModel={chat.selectedModel}
+          onSelectModel={chat.selectModel}
+          vaultTools={chat.vaultTools}
+          onToggleVaultTools={chat.toggleVaultTools}
+          activeModelOption={chat.activeModelOption}
+          canAttachFiles={chat.canAttachFiles}
           layout={chat.layout}
           onLayoutChange={chat.setLayoutMode}
           histOpen={chat.effectiveHistOpen}
@@ -170,6 +182,9 @@ export function AgentChat({
           onTabChange={chat.setTab}
           artifactTurn={chat.artifactTurn}
           traceTurn={chat.traceTurn}
+          activeModelLabel={chat.activeModelOption?.label ?? null}
+          canAttachFiles={chat.canAttachFiles}
+          noModels={chat.noModels}
           fullscreen={chat.inspFullscreen}
           onToggleFullscreen={() => chat.setInspFullscreen((f) => !f)}
           onClose={() => chat.setInspOpen(false)}

@@ -30,10 +30,37 @@ export interface AgentInfo {
   tools: { type: string; label: string }[];
 }
 
+export type ModelCategory =
+  | 'cloud'
+  | 'coding'
+  | 'cybersec'
+  | 'guardrail'
+  | 'reasoning'
+  | 'abliterated'
+  | 'local';
+
+export interface ModelOption {
+  id: string;
+  label: string;
+  backend: 'foundry' | 'local';
+  category: ModelCategory;
+  supportsFiles: boolean;
+  supportsVault: boolean;
+  defaultVault: boolean;
+}
+
+export interface ModelsResponse {
+  defaultModel: string;
+  models: ModelOption[];
+}
+
 export interface ConversationSummary {
   id: string;
   title: string;
   createdAt?: number | null;
+  model?: string;
+  backend?: 'foundry' | 'local';
+  vaultTools?: boolean;
 }
 
 export interface UploadedFile {
@@ -78,12 +105,20 @@ const json = (method: string, body: unknown): RequestInit => ({
 
 export const api = {
   getAgent: () => request<AgentInfo>('/agent'),
+  listModels: () => request<ModelsResponse>('/models'),
   listConversations: (cursor?: string) =>
     request<{ items: ConversationSummary[]; hasMore: boolean; next: string | null }>(
       `/conversations${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`,
     ),
-  createConversation: (title?: string) =>
-    request<{ id: string }>('/conversations', json('POST', { title })),
+  createConversation: (title?: string, options?: { model?: string; vaultTools?: boolean }) =>
+    request<{ id: string; model?: string; backend?: 'foundry' | 'local'; vaultTools?: boolean }>(
+      '/conversations',
+      json('POST', {
+        title,
+        ...(options?.model ? { model: options.model } : {}),
+        ...(options?.vaultTools !== undefined ? { vaultTools: options.vaultTools } : {}),
+      }),
+    ),
   listItems: (conversationId: string) =>
     request<{ items: RawItem[]; hasMore: boolean }>(`/conversations/${conversationId}/items`),
   activeRun: (conversationId: string) =>

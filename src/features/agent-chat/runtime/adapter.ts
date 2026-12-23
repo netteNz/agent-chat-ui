@@ -1,4 +1,11 @@
-import { ApiError, api, type AgentInfo, type ConversationSummary, type UploadedFile } from './api.ts';
+import {
+  ApiError,
+  api,
+  type AgentInfo,
+  type ConversationSummary,
+  type ModelsResponse,
+  type UploadedFile,
+} from './api.ts';
 import type { UiEvent } from './events.ts';
 import { mapItems } from './mapItems.ts';
 import { subscribeRun } from './transport.ts';
@@ -19,8 +26,9 @@ export interface RunHandlers {
 /** Everything the UI needs from a backend. Tests inject a fake; production uses createHttpRuntime(). */
 export interface AgentRuntime {
   getAgent(): Promise<AgentInfo>;
+  listModels?: () => Promise<ModelsResponse | null>;
   listConversations(): Promise<ConversationSummary[]>;
-  createConversation(title?: string): Promise<string>;
+  createConversation(title?: string, options?: { model?: string; vaultTools?: boolean }): Promise<string>;
   loadThread(conversationId: string): Promise<Turn[]>;
   activeRun(conversationId: string): Promise<{ id: string } | null>;
   startTurn(conversationId: string, text: string, files: AttachedFile[]): Promise<{ runId: string }>;
@@ -34,6 +42,15 @@ export interface AgentRuntime {
 export function createHttpRuntime(): AgentRuntime {
   return {
     getAgent: () => api.getAgent(),
+    listModels: async () => {
+      try {
+        return await api.listModels();
+      } catch (e) {
+        // Older Foundry-only backends don't expose /api/models; fall back cleanly.
+        if (e instanceof ApiError && e.status === 404) return null;
+        throw e;
+      }
+    },
     listConversations: async () => {
       // Follow the backend's cursor so history isn't silently truncated to the first page.
       // The page cap guards against a backend that keeps returning the same cursor.
@@ -47,7 +64,7 @@ export function createHttpRuntime(): AgentRuntime {
       }
       return all;
     },
-    createConversation: async (title) => (await api.createConversation(title)).id,
+    createConversation: async (title, options) => (await api.createConversation(title, options)).id,
     loadThread: async (id) => mapItems((await api.listItems(id)).items),
     activeRun: async (id) => (await api.activeRun(id)).run,
     startTurn: (id, text, files) => api.startTurn(id, text, files),

@@ -20,6 +20,10 @@ export interface InspectorPaneProps {
   onTabChange: (tab: InspectorTab) => void;
   artifactTurn: AgentTurn | null;
   traceTurn: AgentTurn | null;
+  activeModelLabel?: string | null;
+  canAttachFiles?: boolean;
+  /** Attaching is blocked because no models exist, not because of the current one. */
+  noModels?: boolean;
   fullscreen: boolean;
   onToggleFullscreen: () => void;
   onClose: () => void;
@@ -115,6 +119,18 @@ function buildSpans(turn: AgentTurn): { spans: SpanData[]; total: number } {
   return { spans: spans.sort((a, b) => a.start - b.start), total };
 }
 
+/** Decode throughput in tok/s for timed turns with output tokens; never invents figures. */
+function decodeSpeed(turn: AgentTurn): string {
+  if (isUntimed(turn) || !turn.usage || turn.usage.output <= 0 || turn.endedAt == null) {
+    return '—';
+  }
+  const start = turn.textStartedAt ?? turn.startedAt;
+  if (start == null) return '—';
+  const duration = turn.endedAt - start;
+  if (duration <= 0.05) return '—';
+  return `${(turn.usage.output / duration).toFixed(1)} tok/s`;
+}
+
 function download(filename: string, text: string) {
   const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown' }));
   const a = document.createElement('a');
@@ -134,6 +150,9 @@ export function InspectorPane({
   onTabChange,
   artifactTurn,
   traceTurn,
+  activeModelLabel = null,
+  canAttachFiles = true,
+  noModels = false,
   fullscreen,
   onToggleFullscreen,
   onClose,
@@ -321,6 +340,7 @@ export function InspectorPane({
               <div className="px-5 py-4 flex flex-col gap-3 border-b-2 border-rule-strong">
                 <div className="flex items-center gap-x-3 gap-y-1 text-meta text-text-muted flex-wrap">
                   <span className="text-fg-2 capitalize">{traceTurn.status.replace('_', ' ')}</span>
+                  {activeModelLabel && <span className="text-fg-3">{activeModelLabel}</span>}
                   {traceTurn.startedAt != null && <span>Started {clock(traceTurn.startedAt)}</span>}
                   {/* "pending" only while a live run hasn't been assigned an id yet. */}
                   {(traceTurn.runId ?? (isActive(traceTurn) ? 'pending' : null)) && (
@@ -328,15 +348,16 @@ export function InspectorPane({
                   )}
                 </div>
 
-                {/* Gap-on-rule 4-tile trace summary grid */}
-                <div className="grid grid-cols-4 gap-[1px] bg-rule-strong border border-rule-strong rounded-xl overflow-hidden">
+                {/* Gap-on-rule 5-tile trace summary grid (2 wide on row 1, 3 on row 2) */}
+                <div className="grid grid-cols-6 gap-[1px] bg-rule-strong border border-rule-strong rounded-xl overflow-hidden">
                   {[
-                    { label: 'Duration', value: traceTurn.endedAt != null ? `${trace.total.toFixed(1)}s` : '—' },
-                    { label: 'Tool calls', value: String(traceTurn.tools.length) },
-                    { label: 'Input tokens', value: traceTurn.usage ? traceTurn.usage.input.toLocaleString() : '—' },
-                    { label: 'Output tokens', value: traceTurn.usage ? traceTurn.usage.output.toLocaleString() : '—' },
+                    { label: 'Duration', value: traceTurn.endedAt != null ? `${trace.total.toFixed(1)}s` : '—', span: 'col-span-3' },
+                    { label: 'Tool calls', value: String(traceTurn.tools.length), span: 'col-span-3' },
+                    { label: 'Input tokens', value: traceTurn.usage ? traceTurn.usage.input.toLocaleString() : '—', span: 'col-span-2' },
+                    { label: 'Output tokens', value: traceTurn.usage ? traceTurn.usage.output.toLocaleString() : '—', span: 'col-span-2' },
+                    { label: 'Speed', value: decodeSpeed(traceTurn), span: 'col-span-2' },
                   ].map((stat) => (
-                    <div key={stat.label} className="bg-surface-pane px-3 py-[10px] flex flex-col gap-[2px]">
+                    <div key={stat.label} className={`${stat.span} bg-surface-pane px-3 py-[10px] flex flex-col gap-[2px]`}>
                       <span className="text-meta text-text-label">{stat.label}</span>
                       <span className="text-heading font-bold text-fg-1 tabular-nums">{stat.value}</span>
                     </div>
@@ -386,10 +407,27 @@ export function InspectorPane({
               placeholder="Search files"
               style={{ flex: 1 }}
             />
-            <Button variant="secondary" size="md" icon="upload" onClick={onUpload} style={{ height: 34 }}>
+            <Button
+              variant="secondary"
+              size="md"
+              icon="upload"
+              disabled={!canAttachFiles}
+              onClick={onUpload}
+              style={{ height: 34 }}
+            >
               Upload
             </Button>
           </div>
+          {!canAttachFiles && (
+            <div
+              role="status"
+              className="flex-none px-4 py-2 border-b border-rule text-meta text-text-muted"
+            >
+              {noModels
+                ? 'File attachments aren’t available because no models are available.'
+                : 'File attachments aren’t supported on local models.'}
+            </div>
+          )}
 
           <div className="flex-1 min-h-0 overflow-auto px-2 pt-[6px] pb-4">
             <SectionLabel meta="This conversation">Files</SectionLabel>
@@ -410,7 +448,13 @@ export function InspectorPane({
                   <Icon name="paperclip" size={14} />
                   {files.length === 0 ? 'No files yet.' : 'No files match.'}
                 </span>
-                <span>Upload with the button above, the paperclip, or by dropping files here.</span>
+                <span>
+                  {canAttachFiles
+                    ? 'Upload with the button above, the paperclip, or by dropping files here.'
+                    : noModels
+                      ? 'Start the local model router and retry to upload attachments.'
+                      : 'Switch to a model that supports files to upload attachments.'}
+                </span>
               </div>
             )}
           </div>
