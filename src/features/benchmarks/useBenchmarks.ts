@@ -4,6 +4,7 @@ import { benchmarksApi, subscribeBenchmark } from './api.ts';
 import type {
   ActiveBenchmarkJob,
   BenchmarkEvent,
+  BenchmarkManifest,
   BenchmarkRunSummary,
   GpuSample,
   GpuStatus,
@@ -29,6 +30,10 @@ const GPU_UNAVAILABLE: GpuStatus = {
 };
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+// Number(null) is 0, which would report VRAM figures nobody measured.
+const finite = (v: unknown): number | null =>
+  typeof v === 'number' && Number.isFinite(v) ? v : null;
 
 const fromSample = (s: GpuSample): GpuStatus => ({
   available: true,
@@ -130,9 +135,14 @@ export function applyBenchmarkEvent(live: LiveJob, e: BenchmarkEvent): LiveJob {
   }
 }
 
-function newJob(jobId: string, payload: StartRunPayload): ActiveBenchmarkJob {
-  const models = payload.models ?? [];
-  const tasks = payload.tasks ?? [];
+function newJob(
+  jobId: string,
+  payload: StartRunPayload,
+  manifest: BenchmarkManifest | undefined,
+): ActiveBenchmarkJob {
+  // An omitted filter means everything the manifest lists.
+  const models = payload.models ?? manifest?.models.map((m) => m.name) ?? [];
+  const tasks = payload.tasks ?? manifest?.tasks ?? [];
   return {
     jobId,
     manifestId: payload.manifest,
@@ -313,15 +323,24 @@ export function useBenchmarks({ active }: { active: boolean }) {
         setLive((prev) =>
           prev?.job.jobId === jobId // a /status poll got there first
             ? prev
-            : { job: newJob(jobId, payload), snapshotSeq: 0, tasks: [], genTokPerS: null },
+            : {
+                job: newJob(
+                  jobId,
+                  payload,
+                  catalog?.manifests.find((m) => m.id === payload.manifest),
+                ),
+                snapshotSeq: 0,
+                tasks: [],
+                genTokPerS: null,
+              },
         );
       } catch (e) {
         const body = e instanceof ApiError && e.status === 409 ? e.body : undefined;
         if (body?.code === 'vram_busy') {
           setVramConflict({
-            usedMib: Number(body.usedMib),
-            totalMib: Number(body.totalMib),
-            freeMib: Number(body.freeMib),
+            usedMib: finite(body.usedMib),
+            totalMib: finite(body.totalMib),
+            freeMib: finite(body.freeMib),
             message: errMsg(e),
             pendingPayload: payload,
           });
@@ -334,7 +353,7 @@ export function useBenchmarks({ active }: { active: boolean }) {
         setStarting(false);
       }
     },
-    [refreshStatus],
+    [catalog, refreshStatus],
   );
 
   const forceStart = React.useCallback(async () => {

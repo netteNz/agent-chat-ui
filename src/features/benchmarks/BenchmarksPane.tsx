@@ -172,6 +172,24 @@ interface LauncherProps {
 const toggled = (list: string[], value: string) =>
   list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
 
+const sameMembers = (a: string[], b: string[]) =>
+  a.length === b.length && a.every((v) => b.includes(v));
+
+/** States only the figures the backend actually reported. */
+function vramHeading({ usedMib, totalMib, freeMib }: VramConflict): string {
+  const mib = (v: number) => `${whole.format(v)} MiB`;
+  const parts: string[] = [];
+  if (usedMib != null && totalMib != null) {
+    parts.push(`${whole.format(usedMib)} / ${mib(totalMib)} in use`);
+  } else if (usedMib != null) {
+    parts.push(`${mib(usedMib)} in use`);
+  } else if (totalMib != null) {
+    parts.push(`${mib(totalMib)} total`);
+  }
+  if (freeMib != null) parts.push(`${mib(freeMib)} free`);
+  return parts.join(', ') || 'VRAM is busy';
+}
+
 function Launcher({
   manifests,
   availableTasks,
@@ -210,7 +228,15 @@ function Launcher({
     .filter((id) => (pickedTasks ?? manifest?.tasks ?? []).includes(id));
 
   const start = () => {
-    if (manifest) onStart({ manifest: manifest.id, tasks, models, autoServe });
+    if (!manifest) return;
+    // Leave out a filter that filters nothing. Tasks are compared with the manifest's own list, not
+    // the options: omitting them runs only what the manifest lists.
+    onStart({
+      manifest: manifest.id,
+      ...(sameMembers(tasks, manifest.tasks) ? {} : { tasks }),
+      ...(models.length === manifest.models.length ? {} : { models }),
+      autoServe,
+    });
   };
 
   return (
@@ -299,7 +325,7 @@ function Launcher({
           <Icon name="triangle-alert" size={16} color="var(--loss)" />
           <div className="flex-1 min-w-64 flex flex-col">
             <strong className="font-semibold text-fg-1 tabular-nums">
-              {`${whole.format(vramConflict.usedMib)} / ${whole.format(vramConflict.totalMib)} MiB in use, ${whole.format(vramConflict.freeMib)} MiB free`}
+              {vramHeading(vramConflict)}
             </strong>
             <span className="text-fg-3 break-words">{vramConflict.message}</span>
           </div>

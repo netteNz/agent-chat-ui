@@ -112,9 +112,10 @@ export interface StartRunPayload {
 }
 
 export interface VramConflict {
-  usedMib: number;
-  totalMib: number;
-  freeMib: number;
+  /** null when the backend couldn't read the figure. */
+  usedMib: number | null;
+  totalMib: number | null;
+  freeMib: number | null;
   message: string;
   /** Re-sent unchanged, plus `force: true`, when the user overrides. */
   pendingPayload: StartRunPayload;

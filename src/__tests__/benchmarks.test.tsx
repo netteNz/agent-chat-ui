@@ -584,6 +584,58 @@ describe('Benchmarks launcher', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it.each([
+    ['all null', { usedMib: null, totalMib: null, freeMib: null }, 'VRAM is busy'],
+    ['all missing', {}, 'VRAM is busy'],
+    ['only free known', { usedMib: null, totalMib: null, freeMib: 512 }, '512 MiB free'],
+    ['no total', { usedMib: 9000, totalMib: null, freeMib: null }, '9,000 MiB in use'],
+    ['no used', { usedMib: null, totalMib: 16384, freeMib: '7' }, '16,384 MiB total'],
+    ['a real zero', { usedMib: 16384, totalMib: 16384, freeMib: 0 }, '16,384 / 16,384 MiB in use, 0 MiB free'],
+  ])('states only the VRAM figures it was given: %s', async (_, figures, heading) => {
+    const api = backend();
+    api.state.start = [
+      { status: 409, body: { code: 'vram_busy', message: 'GPU busy.', ...figures } },
+    ];
+    const user = userEvent.setup();
+    render(<BenchmarksPane />);
+    await user.click(await startButton());
+    const banner = await screen.findByRole('alert', { name: 'VRAM in use' });
+    expect(banner.querySelector('strong')!.textContent).toBe(heading);
+    await user.click(within(banner).getByRole('button', { name: 'Force Start' }));
+    await waitFor(() => expect(api.matching('POST', '/runs')).toHaveLength(2));
+    expect(api.matching('POST', '/runs')[1]!.body).toHaveProperty('force', true);
+  });
+
+  it('omits filters that select everything, and still counts the units', async () => {
+    const api = backend();
+    const { es } = await startRun();
+    expect(es).toBeDefined();
+    expect(api.matching('POST', '/runs')[0]!.body).toEqual({
+      manifest: 'abliterated',
+      autoServe: true,
+    });
+    expect(screen.getByText('0 / 4 tasks')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['a task outside the manifest is added', ['abstention_check'], ['repo_bugfix', 'sql_log_triage', 'abstention_check'], '0 / 6 tasks'],
+    ['a task is swapped for one outside the manifest', ['sql_log_triage', 'abstention_check'], ['repo_bugfix', 'abstention_check'], '0 / 4 tasks'],
+  ])('sends tasks when %s', async (_, clicks, tasks, total) => {
+    const api = backend();
+    const user = userEvent.setup();
+    render(<BenchmarksPane />);
+    const start = await startButton();
+    for (const name of clicks) await user.click(screen.getByRole('checkbox', { name }));
+    await user.click(start);
+    await waitFor(() => expect(api.matching('POST', '/runs')).toHaveLength(1));
+    expect(api.matching('POST', '/runs')[0]!.body).toEqual({
+      manifest: 'abliterated',
+      tasks,
+      autoServe: true,
+    });
+    expect(await screen.findByText(total)).toBeInTheDocument();
+  });
+
   it('dismisses the VRAM warning without starting anything', async () => {
     const api = backend();
     api.state.start = [vramBusy];
