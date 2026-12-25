@@ -478,17 +478,25 @@ describe('Benchmarks keeps the thread', () => {
     expect(thread().scrollTop).toBe(0);
   });
 
-  it('keeps the draft and open menu state out of reach while hidden', async () => {
+  it('keeps the draft, and closes an open menu, while hidden', async () => {
     const { user, run, button } = await streaming();
     act(() => run.finish());
+    await user.upload(screen.getByLabelText('Upload files'), new File(['x'], 'notes.txt'));
+    await screen.findByText('notes.txt');
     await user.type(composer(), 'half a thought @');
     const textarea = composer();
-    await user.click(button);
+    // `hidden: true` finds a menu left open behind the pane, not only a visible one.
+    const menu = () => screen.queryByRole('listbox', { hidden: true });
+    expect(menu()).toBeInTheDocument();
+    expect(textarea).toHaveFocus();
+    // Not user.click: it would blur the composer first, and that alone closes the menu.
+    fireEvent.click(button);
     await screen.findByRole('main', { name: 'Benchmarks' });
 
     expect(textarea).toBeInTheDocument();
     expect(textarea).not.toBeVisible();
     expect(textarea).not.toHaveFocus();
+    expect(menu()).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Message' })).not.toBeInTheDocument();
 
@@ -496,6 +504,7 @@ describe('Benchmarks keeps the thread', () => {
     expect(composer()).toBe(textarea);
     expect(textarea).toHaveValue('half a thought @');
     expect(textarea).toBeVisible();
+    expect(menu()).not.toBeInTheDocument();
   });
 
   it.each([
