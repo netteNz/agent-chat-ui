@@ -75,11 +75,14 @@ export interface PopoverMenuItem extends CommandItem {
 export interface UseAgentChatOptions {
   layout?: LayoutMode | LegacyLayoutMode;
   runtime?: AgentRuntime;
+  /** The thread pane is mounted but not displayed (Benchmarks view). */
+  threadHidden?: boolean;
 }
 
 export function useAgentChat({
   layout: controlledLayout,
   runtime = getDefaultRuntime(),
+  threadHidden = false,
 }: UseAgentChatOptions = {}) {
   // Resolved once for the initial state; the controlled-prop effect below handles later changes.
   const [initialLayout] = React.useState<LayoutMode>(
@@ -292,19 +295,52 @@ export function useAgentChat({
   const atBottomRef = React.useRef(true);
   const [atBottom, setAtBottom] = React.useState(true);
 
+  // Under `display: none` the scroll metrics all read 0, which would look like "at the bottom"
+  // and overwrite a scrolled-up reader's state. Asked of the DOM so it can't lag behind a commit.
+  const isThreadHidden = () => Boolean(scrollRef.current?.closest('[hidden]'));
+  // Offset to return to; null once the reader has moved to another conversation.
+  const savedScrollRef = React.useRef<number | null>(null);
+
   const handleThreadScroll = React.useCallback(() => {
     const el = scrollRef.current;
-    if (!el) return;
+    if (!el || isThreadHidden()) return;
     const near = el.scrollHeight - el.scrollTop - el.clientHeight <= STICKY_PX;
     atBottomRef.current = near;
     setAtBottom((prev) => (prev === near ? prev : near));
   }, []);
 
+  /** Call while the thread is still displayed, just before hiding it. */
+  const prepareThreadHide = React.useCallback(() => {
+    // Scroll events arrive a frame late: re-measure, or a reader who has just scrolled away
+    // from (or back to) the bottom would be restored by the old answer.
+    handleThreadScroll();
+    savedScrollRef.current = scrollRef.current?.scrollTop ?? null;
+    // A focused but hidden composer must not keep receiving keys, nor keep its menu open.
+    taRef.current?.blur();
+    setPopMode(null);
+    setActiveMenuIndex(0);
+  }, [handleThreadScroll]);
+
+  // Back from hidden, before paint. The browser isn't trusted to have kept scrollTop.
+  const wasHiddenRef = React.useRef(false);
+  React.useLayoutEffect(() => {
+    if (threadHidden) {
+      wasHiddenRef.current = true;
+      return;
+    }
+    if (!wasHiddenRef.current) return;
+    wasHiddenRef.current = false;
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = atBottomRef.current ? el.scrollHeight : (savedScrollRef.current ?? 0);
+    handleThreadScroll();
+  }, [threadHidden, handleThreadScroll]);
+
   // The thread unmounts while the inspector is fullscreen, so streamed updates can't pin it.
   // On remount the scroller starts at the top: re-pin if the reader was following, then re-measure.
   const restoreThreadScroll = React.useCallback(() => {
     const el = scrollRef.current;
-    if (el && atBottomRef.current) el.scrollTop = el.scrollHeight;
+    if (el && atBottomRef.current && !isThreadHidden()) el.scrollTop = el.scrollHeight;
     handleThreadScroll();
   }, [handleThreadScroll]);
 
@@ -318,7 +354,7 @@ export function useAgentChat({
 
   React.useEffect(() => {
     const el = scrollRef.current;
-    if (el && running && atBottomRef.current) el.scrollTop = el.scrollHeight;
+    if (el && running && atBottomRef.current && !isThreadHidden()) el.scrollTop = el.scrollHeight;
     // Re-measure after content or thread changes: "Jump to latest" now shows whenever the
     // reader isn't at the bottom, so a stale flag from another thread must not linger.
     handleThreadScroll();
@@ -735,8 +771,11 @@ export function useAgentChat({
         context: files.map((f) => ({ kind: 'file' as const, label: f.filename })),
       };
       // Sending is an explicit "take me to the answer": re-pin even if the reader had scrolled up.
-      atBottomRef.current = true;
-      setAtBottom(true);
+      // While hidden only the queue can send, and that must not move the reader's place.
+      if (!isThreadHidden()) {
+        atBottomRef.current = true;
+        setAtBottom(true);
+      }
       setThreads((prev) => ({
         ...prev,
         [key0]: [...(prev[key0] ?? []), userTurn, newAgentTurn(turnId, formatNow())],
@@ -1023,6 +1062,7 @@ export function useAgentChat({
   }, []);
 
   const startNewChat = React.useCallback(() => {
+    if (activeConvRef.current !== null) savedScrollRef.current = null;
     setActiveConvId(null);
     clearUnsentFiles();
     setUploadError(null);
@@ -1048,7 +1088,10 @@ export function useAgentChat({
 
   const selectConversation = React.useCallback(
     (id: string) => {
-      if (id !== activeConvRef.current) clearUnsentFiles();
+      if (id !== activeConvRef.current) {
+        clearUnsentFiles();
+        savedScrollRef.current = null;
+      }
       setActiveConvId(id);
       setUploadError(null);
       setPopMode(null);
@@ -1154,6 +1197,7 @@ export function useAgentChat({
     atBottom,
     jumpToLatest,
     restoreThreadScroll,
+    prepareThreadHide,
     compact,
     refreshConversations,
     taRef,
