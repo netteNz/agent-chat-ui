@@ -1,4 +1,5 @@
 import React from 'react';
+import { BenchmarksBoundary } from '../benchmarks/BenchmarksBoundary.tsx';
 import { probeBenchmarks } from '../benchmarks/api.ts';
 import { HistoryPane } from './HistoryPane.tsx';
 import { InspectorPane } from './InspectorPane.tsx';
@@ -160,9 +161,11 @@ export function AgentChat({
       )}
 
       {benchmarksOpened && (
-        <React.Suspense fallback={null}>
-          <BenchmarksPane active={inBenchmarks} />
-        </React.Suspense>
+        <BenchmarksBoundary active={inBenchmarks}>
+          <React.Suspense fallback={null}>
+            <BenchmarksPane active={inBenchmarks} />
+          </React.Suspense>
+        </BenchmarksBoundary>
       )}
 
       {!inBenchmarks && !(inspFullscreen && !sheet) && (
