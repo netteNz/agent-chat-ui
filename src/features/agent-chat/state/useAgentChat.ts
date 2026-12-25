@@ -311,12 +311,15 @@ export function useAgentChat({
 
   /** Call while the thread is still displayed, just before hiding it. */
   const prepareThreadHide = React.useCallback(() => {
+    // Scroll events arrive a frame late: re-measure, or a reader who has just scrolled away
+    // from (or back to) the bottom would be restored by the old answer.
+    handleThreadScroll();
     savedScrollRef.current = scrollRef.current?.scrollTop ?? null;
     // A focused but hidden composer must not keep receiving keys, nor keep its menu open.
     taRef.current?.blur();
     setPopMode(null);
     setActiveMenuIndex(0);
-  }, []);
+  }, [handleThreadScroll]);
 
   // Back from hidden, before paint. The browser isn't trusted to have kept scrollTop.
   const wasHiddenRef = React.useRef(false);

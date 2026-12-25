@@ -443,6 +443,21 @@ describe('Benchmarks keeps the thread', () => {
     expect(jump()).not.toBeInTheDocument();
   });
 
+  // The scroll event is dispatched a frame after the scroll, so hiding can beat it.
+  it.each([
+    ['away from', 1000, 100, 100],
+    ['back to', 100, 600, 1500],
+  ])('trusts the offset, not the last scroll event, after a scroll %s the bottom', async (...row) => {
+    const [, before, after, restored] = row;
+    const { user, button, openBenchmarks } = await streaming();
+    scrollTo(before);
+    thread().scrollTop = after; // no scroll event yet
+    await openBenchmarks();
+    dom.layout.height = 1500;
+    await user.click(button);
+    expect(thread().scrollTop).toBe(restored);
+  });
+
   it('leaves a scrolled-up reader in place when a queued message sends meanwhile', async () => {
     const { user, fake, run, button, openBenchmarks } = await streaming();
     await user.type(composer(), 'And then this{Enter}');
