@@ -1,11 +1,17 @@
 import React from 'react';
+import { probeBenchmarks } from '../benchmarks/api.ts';
 import { HistoryPane } from './HistoryPane.tsx';
 import { InspectorPane } from './InspectorPane.tsx';
 import { NavRail } from './NavRail.tsx';
 import type { AgentRuntime } from './runtime/adapter.ts';
 import { useAgentChat } from './state/useAgentChat.ts';
 import { ThreadPane } from './ThreadPane.tsx';
-import type { LayoutMode, LegacyLayoutMode } from './types.ts';
+import type { InspectorTab, LayoutMode, LegacyLayoutMode } from './types.ts';
+
+// Its own chunk: deployments without benchmarks never download it.
+const BenchmarksPane = React.lazy(() =>
+  import('../benchmarks/BenchmarksPane.tsx').then((m) => ({ default: m.BenchmarksPane })),
+);
 
 export interface AgentChatProps {
   /** Legacy names (chat-first, artifact-first, focus) are still accepted. */
@@ -24,9 +30,53 @@ export function AgentChat({
   const chat = useAgentChat({ layout: controlledLayout, runtime });
   const agentName = chat.agent?.name ?? 'Agent';
 
+  const [benchmarksAvailable, setBenchmarksAvailable] = React.useState(false);
+  const [activeView, setActiveView] = React.useState<'chat' | 'benchmarks'>('chat');
+  // Mounted on first visit and then kept (hidden), so its selections and last run survive.
+  const [benchmarksOpened, setBenchmarksOpened] = React.useState(false);
+  const inBenchmarks = activeView === 'benchmarks';
+  React.useEffect(() => {
+    let live = true;
+    void probeBenchmarks().then((available) => live && setBenchmarksAvailable(available));
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  // The inspector belongs to a conversation, so the Benchmarks view takes its space.
+  const inspVisible = chat.effectiveInspOpen && !inBenchmarks;
+  const inspFullscreen = chat.inspFullscreen && inspVisible;
   // Compact (<900px): the inspector floats over the thread as a sheet instead of taking a column.
-  const sheet = chat.compact && chat.effectiveInspOpen;
-  const { setInspOpen } = chat;
+  const sheet = chat.compact && inspVisible;
+  const { setInspOpen, setInspFullscreen } = chat;
+
+  /** Leave Benchmarks for the thread; a fullscreen inspector would cover it. */
+  const showThread = React.useCallback(() => {
+    setActiveView('chat');
+    setInspFullscreen(false);
+  }, [setInspFullscreen]);
+  const toggleBenchmarks = () => {
+    setBenchmarksOpened(true);
+    setActiveView(inBenchmarks ? 'chat' : 'benchmarks');
+  };
+  const openTab = (tab: InspectorTab) => {
+    setActiveView('chat');
+    // From Benchmarks the panel is out of sight: show it, rather than toggling an open tab shut.
+    if (inBenchmarks && chat.effectiveInspOpen && chat.tab === tab) return;
+    chat.openInspectorTab(tab);
+  };
+
+  // useAgentChat starts the new chat on Ctrl/Cmd+N; this only brings the thread into view.
+  React.useEffect(() => {
+    if (!inBenchmarks) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'n') {
+        showThread();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [inBenchmarks, showThread]);
 
   // Tab title follows the agent; index.html carries the static fallback.
   React.useEffect(() => {
@@ -43,9 +93,9 @@ export function AgentChat({
   }, [sheet, setInspOpen]);
 
   const histWidth = chat.effectiveHistOpen ? 'var(--history-w)' : '0px';
-  const gridTemplateColumns = sheet
+  const gridTemplateColumns = sheet || inBenchmarks
     ? `var(--rail-w) ${histWidth} minmax(0,1fr) 0px`
-    : chat.inspFullscreen && chat.effectiveInspOpen
+    : inspFullscreen
       ? 'var(--rail-w) 0px 0px minmax(0,1fr)'
       : chat.layout === 'artifact'
         ? `var(--rail-w) ${histWidth} var(--thread-w-narrow) minmax(0,1fr)`
@@ -57,7 +107,8 @@ export function AgentChat({
       data-layout={chat.layout}
       // Dropping files anywhere in the app uploads them (they become composer chips).
       onDragOver={(e) => e.dataTransfer?.types.includes('Files') && e.preventDefault()}
-      onDrop={chat.handleDrop}
+      // Not from Benchmarks, where the composer is out of sight.
+      onDrop={inBenchmarks ? (e) => e.preventDefault() : chat.handleDrop}
       style={{
         height: frameHeight,
         gridTemplateColumns,
@@ -76,13 +127,16 @@ export function AgentChat({
       <NavRail
         agentName={agentName}
         histOpen={chat.effectiveHistOpen}
-        inspOpen={chat.effectiveInspOpen}
+        inspOpen={inspVisible}
         activeTab={chat.tab}
         onToggleHist={() => chat.setHistOpen(!chat.effectiveHistOpen)}
-        onOpenTab={chat.openInspectorTab}
+        onOpenTab={openTab}
+        benchmarksAvailable={benchmarksAvailable}
+        benchmarksActive={inBenchmarks}
+        onToggleBenchmarks={toggleBenchmarks}
       />
 
-      {chat.effectiveHistOpen && !chat.inspFullscreen && (
+      {chat.effectiveHistOpen && !(chat.inspFullscreen && !inBenchmarks) && (
         <HistoryPane
           activeConvId={chat.activeConvId ?? ''}
           sections={chat.conversationSections}
@@ -92,14 +146,26 @@ export function AgentChat({
           agentName={agentName}
           error={chat.convError}
           onSearchChange={chat.setConvSearch}
-          onSelectConv={chat.selectConversation}
-          onNewChat={chat.startNewChat}
+          onSelectConv={(id) => {
+            if (inBenchmarks) showThread();
+            chat.selectConversation(id);
+          }}
+          onNewChat={() => {
+            if (inBenchmarks) showThread();
+            chat.startNewChat();
+          }}
           onCollapse={() => chat.setHistOpen(false)}
           onRetry={() => void chat.refreshConversations()}
         />
       )}
 
-      {!(chat.inspFullscreen && chat.effectiveInspOpen && !sheet) && (
+      {benchmarksOpened && (
+        <React.Suspense fallback={null}>
+          <BenchmarksPane active={inBenchmarks} />
+        </React.Suspense>
+      )}
+
+      {!inBenchmarks && !(inspFullscreen && !sheet) && (
         <ThreadPane
           agent={chat.agent}
           agentError={chat.agentError}
@@ -175,7 +241,7 @@ export function AgentChat({
         />
       )}
 
-      {chat.effectiveInspOpen && (
+      {inspVisible && (
         <InspectorPane
           overlay={sheet}
           tab={chat.tab}
