@@ -28,14 +28,18 @@ export function AgentChat({
   frameHeight = '100dvh',
   runtime,
 }: AgentChatProps) {
-  const chat = useAgentChat({ layout: controlledLayout, runtime });
+  const [activeView, setActiveView] = React.useState<'chat' | 'benchmarks'>('chat');
+  const inBenchmarks = activeView === 'benchmarks';
+  const chat = useAgentChat({ layout: controlledLayout, runtime, threadHidden: inBenchmarks });
   const agentName = chat.agent?.name ?? 'Agent';
 
   const [benchmarksAvailable, setBenchmarksAvailable] = React.useState(false);
-  const [activeView, setActiveView] = React.useState<'chat' | 'benchmarks'>('chat');
   // Mounted on first visit and then kept (hidden), so its selections and last run survive.
   const [benchmarksOpened, setBenchmarksOpened] = React.useState(false);
-  const inBenchmarks = activeView === 'benchmarks';
+  // Switching views must not animate the columns: the thread would still be reflowing after its
+  // scroll position was restored. Turns back on only after the chat view has been committed.
+  const [gridAnimates, setGridAnimates] = React.useState(true);
+  React.useEffect(() => setGridAnimates(!inBenchmarks), [inBenchmarks]);
   React.useEffect(() => {
     let live = true;
     void probeBenchmarks().then((available) => live && setBenchmarksAvailable(available));
@@ -57,6 +61,7 @@ export function AgentChat({
     setInspFullscreen(false);
   }, [setInspFullscreen]);
   const toggleBenchmarks = () => {
+    if (!inBenchmarks) chat.prepareThreadHide();
     setBenchmarksOpened(true);
     setActiveView(inBenchmarks ? 'chat' : 'benchmarks');
   };
@@ -84,6 +89,8 @@ export function AgentChat({
     document.title = chat.agent?.name ?? 'Agent Chat';
   }, [chat.agent?.name]);
   const closeInspector = () => setInspOpen(false);
+  // A fullscreen inspector replaces the thread, also while Benchmarks is in front of both.
+  const threadCovered = chat.inspFullscreen && chat.effectiveInspOpen && !chat.compact;
   React.useEffect(() => {
     if (!sheet) return;
     const onKey = (e: KeyboardEvent) => {
@@ -113,7 +120,10 @@ export function AgentChat({
       style={{
         height: frameHeight,
         gridTemplateColumns,
-        transition: 'grid-template-columns var(--dur-med) var(--ease-in-out)',
+        transition:
+          gridAnimates && !inBenchmarks
+            ? 'grid-template-columns var(--dur-med) var(--ease-in-out)'
+            : 'none',
       }}
       className="w-full grid grid-rows-[minmax(0,1fr)] bg-surface-app text-fg-1 font-sans text-ui leading-[1.45] overflow-hidden relative"
     >
@@ -168,8 +178,10 @@ export function AgentChat({
         </BenchmarksBoundary>
       )}
 
-      {!inBenchmarks && !(inspFullscreen && !sheet) && (
+      {/* Hidden, not unmounted, behind Benchmarks: the reader's place in the thread survives. */}
+      {!threadCovered && (
         <ThreadPane
+          hidden={inBenchmarks}
           agent={chat.agent}
           agentError={chat.agentError}
           models={chat.models}

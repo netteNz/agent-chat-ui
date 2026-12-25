@@ -48,6 +48,7 @@ class FakeEventSource {
   }
 }
 
+type User = ReturnType<typeof userEvent.setup>;
 type Draft<T> = T extends unknown ? Omit<T, 'ts'> : never;
 type DraftEvent = Draft<BenchmarkEvent>;
 
@@ -315,7 +316,7 @@ describe('Benchmarks navigation', () => {
     expect(button).toHaveAttribute('aria-pressed', 'true');
     expect(await screen.findByRole('main', { name: 'Benchmarks' })).toBeInTheDocument();
     expect(await screen.findByRole('table', { name: 'Leaderboard' })).toBeInTheDocument();
-    expect(screen.queryByPlaceholderText(/Message the agent/)).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/Message the agent/)).not.toBeVisible();
     expect(screen.queryByLabelText('Inspector')).not.toBeInTheDocument();
 
     await user.click(button);
@@ -344,6 +345,171 @@ describe('Benchmarks navigation', () => {
       expect(screen.queryByRole('main', { name: 'Benchmarks' })).not.toBeInTheDocument();
       expect(await screen.findByPlaceholderText(/Message the agent/)).toBeInTheDocument();
       expect(screen.getByLabelText('Inspector')).toBeInTheDocument();
+    }
+  });
+});
+
+// ---- the thread behind the pane -------------------------------------------
+
+/**
+ * jsdom has no layout. Fake the thread scroller's metrics, reading 0 under `[hidden]` the way
+ * `display: none` does, so measuring a hidden thread goes wrong here as it would in a browser.
+ */
+function fakeThreadLayout() {
+  const layout = { height: 1000 };
+  const tops = new WeakMap<Element, number>();
+  const metrics = (el: Element) =>
+    (el as HTMLElement).dataset.testid === 'thread-scroll' && !el.closest('[hidden]');
+  const spies = [
+    vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
+      return metrics(this) ? layout.height : 0;
+    }),
+    vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) {
+      return metrics(this) ? 400 : 0;
+    }),
+    vi.spyOn(Element.prototype, 'scrollTop', 'get').mockImplementation(function (this: Element) {
+      return metrics(this) ? (tops.get(this) ?? 0) : 0;
+    }),
+    vi.spyOn(Element.prototype, 'scrollTop', 'set').mockImplementation(function (
+      this: Element,
+      v: number,
+    ) {
+      if (metrics(this)) tops.set(this, v);
+    }),
+  ];
+  return {
+    layout,
+    /** What a browser may do across `display: none`: forget the offset. */
+    forget: (el: Element) => tops.delete(el),
+    restore: () => spies.forEach((s) => s.mockRestore()),
+  };
+}
+
+describe('Benchmarks keeps the thread', () => {
+  let dom: ReturnType<typeof fakeThreadLayout>;
+  beforeEach(() => {
+    dom = fakeThreadLayout();
+    backend();
+  });
+  afterEach(() => dom.restore());
+
+  const jump = () => screen.queryByRole('button', { name: /Jump to latest/ });
+  const composer = () => screen.getByPlaceholderText(/Message the agent|Add a follow-up/);
+  const thread = () => screen.getByTestId('thread-scroll');
+  const scrollTo = (top: number) => {
+    thread().scrollTop = top;
+    fireEvent.scroll(thread());
+  };
+
+  async function streaming() {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime({ conversations: [{ id: 'c1', title: 'Old thread' }] });
+    render(<AgentChat runtime={fake.runtime} />);
+    const button = await screen.findByRole('button', { name: 'Benchmarks' });
+    await user.type(composer(), 'Stream a lot{Enter}');
+    await waitFor(() => expect(fake.runs[0]?.handlers).toBeTruthy());
+    const run = fake.runs[0]!;
+    act(() => run.emit({ type: 'text_delta', itemId: 'm', delta: 'first ' }));
+    const openBenchmarks = async () => {
+      await user.click(button);
+      await screen.findByRole('main', { name: 'Benchmarks' });
+      dom.forget(thread());
+    };
+    return { user, fake, run, button, openBenchmarks };
+  }
+
+  it('returns a scrolled-up reader to the same place, streamed updates included', async () => {
+    const { user, run, button, openBenchmarks } = await streaming();
+    scrollTo(100);
+    await openBenchmarks();
+    dom.layout.height = 1500;
+    act(() => run.emit({ type: 'text_delta', itemId: 'm', delta: 'more ' }));
+    await user.click(button);
+    expect(thread().scrollTop).toBe(100);
+    expect(jump()).toBeInTheDocument();
+    act(() => run.emit({ type: 'text_delta', itemId: 'm', delta: 'again ' }));
+    expect(thread().scrollTop).toBe(100);
+  });
+
+  it('pins a follower to the new bottom, even when the run finished meanwhile', async () => {
+    const { user, run, button, openBenchmarks } = await streaming();
+    expect(thread().scrollTop).toBe(1000);
+    await openBenchmarks();
+    dom.layout.height = 1500;
+    act(() => run.emit({ type: 'text_delta', itemId: 'm', delta: 'more ' }));
+    act(() => run.finish());
+    await user.click(button);
+    expect(thread().scrollTop).toBe(1500);
+    expect(jump()).not.toBeInTheDocument();
+  });
+
+  it('leaves a scrolled-up reader in place when a queued message sends meanwhile', async () => {
+    const { user, fake, run, button, openBenchmarks } = await streaming();
+    await user.type(composer(), 'And then this{Enter}');
+    scrollTo(100);
+    await openBenchmarks();
+    act(() => run.finish());
+    await waitFor(() => expect(fake.runs).toHaveLength(2));
+    await user.click(button);
+    expect(thread().scrollTop).toBe(100);
+    expect(jump()).toBeInTheDocument();
+  });
+
+  it('does not carry the offset over to another conversation', async () => {
+    const { user, openBenchmarks } = await streaming();
+    scrollTo(100);
+    await openBenchmarks();
+    await user.click(screen.getByRole('button', { name: /Old thread/ }));
+    expect(thread().scrollTop).toBe(0);
+  });
+
+  it('keeps the draft and open menu state out of reach while hidden', async () => {
+    const { user, run, button } = await streaming();
+    act(() => run.finish());
+    await user.type(composer(), 'half a thought @');
+    const textarea = composer();
+    await user.click(button);
+    await screen.findByRole('main', { name: 'Benchmarks' });
+
+    expect(textarea).toBeInTheDocument();
+    expect(textarea).not.toBeVisible();
+    expect(textarea).not.toHaveFocus();
+    expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Message' })).not.toBeInTheDocument();
+
+    await user.click(button);
+    expect(composer()).toBe(textarea);
+    expect(textarea).toHaveValue('half a thought @');
+    expect(textarea).toBeVisible();
+  });
+
+  it.each([
+    ['a history row', (u: User) => u.click(screen.getByRole('button', { name: /Old thread/ }))],
+    ['New chat', (u: User) => u.click(screen.getByRole('button', { name: /New chat/ }))],
+    ['Ctrl+N', async () => void fireEvent.keyDown(window, { key: 'n', ctrlKey: true })],
+    ['a rail tab', (u: User) => u.click(screen.getByRole('button', { name: 'Trace' }))],
+  ])('enters from a fullscreen inspector and leaves by %s', async (name, leave) => {
+    const { user, button } = await streaming();
+    await user.click(screen.getByRole('button', { name: 'Open full screen' }));
+    const open = async () => {
+      await user.click(button);
+      expect(await screen.findByRole('main', { name: 'Benchmarks' })).toBeInTheDocument();
+      expect(screen.queryByTestId('thread-scroll')).not.toBeInTheDocument();
+    };
+
+    await open();
+    await user.click(button); // the rail button goes back to what was there
+    expect(screen.queryByTestId('thread-scroll')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Exit full screen' })).toBeInTheDocument();
+
+    await open();
+    await leave(user);
+    expect(screen.queryByRole('main', { name: 'Benchmarks' })).not.toBeInTheDocument();
+    // A rail tab asks for the panel, so it comes back as it was; the rest ask for the thread.
+    if (name === 'a rail tab') {
+      expect(screen.queryByTestId('thread-scroll')).not.toBeInTheDocument();
+    } else {
+      expect(thread()).toBeVisible();
     }
   });
 });
