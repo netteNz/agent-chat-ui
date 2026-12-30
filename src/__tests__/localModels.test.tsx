@@ -70,7 +70,7 @@ describe('AgentChat local multi-model routing', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('shows the Vault tools toggle for a single local model while keeping the model picker hidden', async () => {
+  it('shows the Tools toggle for a single local model while keeping the model picker hidden', async () => {
     const singleLocal = createFakeRuntime({
       models: { defaultModel: 'qwen3-coder-30b', models: [SAMPLE_MODELS.models[1]!] },
     });
@@ -79,7 +79,7 @@ describe('AgentChat local multi-model routing', () => {
 
     expect(screen.queryByLabelText('Model')).not.toBeInTheDocument();
     expect(screen.getByTestId('active-model-badge')).toHaveTextContent('Qwen3-Coder 30B-A3B');
-    expect(screen.getByRole('button', { name: 'Vault tools: On' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Tools: On' })).toBeInTheDocument();
   });
 
   it('shows an empty-models notice with Retry and restores the model picker once available', async () => {
@@ -106,7 +106,7 @@ describe('AgentChat local multi-model routing', () => {
     expect(fake.runtime.listModels).toHaveBeenCalledTimes(2);
   });
 
-  it('selects a local model, updates vault tools defaults, and sends options on createConversation', async () => {
+  it('selects a local model, updates tools defaults, and sends options on createConversation', async () => {
     const user = userEvent.setup();
     const fake = createFakeRuntime({ models: SAMPLE_MODELS });
     render(<AgentChat runtime={fake.runtime} />);
@@ -116,25 +116,25 @@ describe('AgentChat local multi-model routing', () => {
     expect(within(select).getByText('Foundry Agent').closest('optgroup')).toHaveAttribute('label', 'Cloud');
     expect(within(select).getByText('Qwen3-Coder 30B-A3B').closest('optgroup')).toHaveAttribute('label', 'Coding');
 
-    // Vault tools starts On for Foundry and stays neutral (no cobalt accent fill).
-    const vaultBtn = screen.getByRole('button', { name: 'Vault tools: On' });
+    // Tools starts On for Foundry and stays neutral (no cobalt accent fill).
+    const vaultBtn = screen.getByRole('button', { name: 'Tools: On' });
     expect(vaultBtn).toHaveAttribute('aria-pressed', 'true');
     expect(vaultBtn.className).not.toMatch(/bg-accent/);
 
     // Switching to Foundation-Sec 8B applies defaultVault: false.
     await user.selectOptions(select, 'foundation-sec-8b');
     expect(screen.getByTestId('active-model-badge')).toHaveTextContent('Foundation-Sec 8B');
-    const secVaultBtn = screen.getByRole('button', { name: 'Vault tools: Off' });
+    const secVaultBtn = screen.getByRole('button', { name: 'Tools: Off' });
     expect(secVaultBtn).toHaveAttribute('aria-pressed', 'false');
 
-    // Guardrail model hides Vault tools toggle completely.
+    // Guardrail model hides Tools toggle completely.
     await user.selectOptions(select, 'qwen3guard-4b');
-    expect(screen.queryByRole('button', { name: /Vault tools/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Tools:/ })).not.toBeInTheDocument();
 
-    // Pick Qwen3-Coder, manually turn Vault tools Off, and send first turn.
+    // Pick Qwen3-Coder, manually turn Tools Off, and send first turn.
     await user.selectOptions(select, 'qwen3-coder-30b');
-    await user.click(screen.getByRole('button', { name: 'Vault tools: On' }));
-    expect(screen.getByRole('button', { name: 'Vault tools: Off' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Tools: On' }));
+    expect(screen.getByRole('button', { name: 'Tools: Off' })).toBeInTheDocument();
 
     await user.type(screen.getByPlaceholderText(/^Message the agent/), 'Write a parser{Enter}');
     await waitFor(() =>
@@ -449,7 +449,7 @@ describe('model list refresh', () => {
     vi.mocked(fake.runtime.listModels!).mockResolvedValueOnce({ defaultModel: CODER.id, models: [FOUNDRY, CODER] });
     await refresh(rerender, fake);
     expect(screen.getByTestId('active-model-badge')).toHaveTextContent(CODER.label);
-    expect(screen.getByRole('button', { name: 'Vault tools: On' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Tools: On' })).toBeInTheDocument();
 
     // The fallback wasn't the user's pick, so the server default is followed again.
     await refresh(rerender, fake);
@@ -461,10 +461,10 @@ describe('model list refresh', () => {
     const fake = createFakeRuntime({ models: SAMPLE_MODELS });
     const { rerender } = render(<AgentChat runtime={fake.runtime} />);
     await ready();
-    await user.click(await screen.findByRole('button', { name: 'Vault tools: On' }));
+    await user.click(await screen.findByRole('button', { name: 'Tools: On' }));
 
     await refresh(rerender, fake);
-    expect(screen.getByRole('button', { name: 'Vault tools: Off' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Tools: Off' })).toBeInTheDocument();
   });
 
   it.each([
