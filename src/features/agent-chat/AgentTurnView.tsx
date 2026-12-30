@@ -127,6 +127,8 @@ export function AgentTurnView({
               );
             }
             case 'text':
+              // Models often send bare line breaks before a tool call; that is not a step.
+              if (!block.text.trim()) return null;
               return (
                 <LedgerRow key={i} narrow={narrow} cell={cell}>
                   <Markdown>{block.text}</Markdown>

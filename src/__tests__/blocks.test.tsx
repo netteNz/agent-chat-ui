@@ -136,6 +136,28 @@ describe('step order', () => {
       'Thought', 'read_file', 'Thought', 'patch_file', 'run_tests', 'run_tests', 'Fixed.',
     ]);
   });
+
+  it('shows no empty row for the bare line breaks a model sends before a tool call', async () => {
+    const user = userEvent.setup();
+    const fake = createFakeRuntime();
+    render(<AgentChat runtime={fake.runtime} />);
+    await screen.findByRole('heading', { name: 'Test Agent' });
+    await user.type(screen.getByPlaceholderText(/^Message the agent/), 'Go{Enter}');
+    await waitFor(() => expect(fake.runs[0]?.handlers).toBeTruthy());
+    act(() => fake.lastRun().emit({ type: 'tool_started', id: 'c1', kind: 'function', name: 'read_file' }));
+    const article = (await screen.findByText('read_file')).closest('article')!;
+    const rows = () => article.querySelectorAll('.grid > div:last-child').length;
+    const before = rows();
+    act(() =>
+      fake.lastRun().emit(
+        { type: 'text_delta', itemId: 'm1', delta: '\n\n' },
+        { type: 'tool_completed', id: 'c1', status: 'done', output: 'ok' },
+      ),
+    );
+    expect(rows()).toBe(before);
+    act(() => fake.lastRun().emit({ type: 'text_delta', itemId: 'm2', delta: 'Done.' }));
+    expect(rows()).toBe(before + 1);
+  });
 });
 
 describe('dev mock', () => {
