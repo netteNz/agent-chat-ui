@@ -12,7 +12,7 @@ npm run typecheck && npm run lint && npm test && npm run build   # gate
 npx vitest run src/__tests__/transport.test.ts -t "<test name substring>"
 ```
 
-- **Dev without a backend:** open `/?mock=1`. It runs `src/dev/mockRuntime.ts`. The prompt keywords `approve`, `fail` and `slow` pick scenarios. The import is gated on `import.meta.env.DEV`, so check that `dist/assets` never contains mock code.
+- **Dev without a backend:** open `/?mock=1`. It runs `src/dev/mockRuntime.ts`. The prompt keywords `approve`, `fail`, `slow` and `local` (a multi-round local run with a `run_tests` approval) pick scenarios. The import is gated on `import.meta.env.DEV`, so check that `dist/assets` never contains mock code.
 - **Live runs:** start the backend from `../agent-chat-api`. A Vite server on a new port gets a **403** from the backend's CSRF guard until its origin is added to `CORS_ORIGINS` in that repo's `.env`.
 - **Windows:** `npm run dev -- --port N` loses the `--` in PowerShell. Use `npx vite --port N --strictPort` instead.
 
@@ -50,7 +50,9 @@ Both repos go in one parent directory: `agent-chat-ui/` and `agent-chat-api/`.
 
 **Frontend flow.**
 - `state/reducer.ts` folds `UiEvent`s into turns, and `state/useAgentChat.ts` is the hook the panes consume.
-- `runtime/mapItems.ts` rebuilds history from conversation items. Foundry items carry no `created_at`, so reloaded turns have no times, durations or usage.
+- A turn's `blocks` list holds its steps in order (reasoning, text, tool, approval, consent); `text`, `reasoning`, `tools` and `approvals` are the flat views of the same data. The reducer and `mapItems.ts` must produce the same order.
+- `runtime/mapItems.ts` rebuilds history from conversation items, and `loadThread` follows the paging cursor. Foundry items carry no `created_at`, so reloaded Foundry turns have no times, durations or usage. Local history has `round_stats` items, which restore usage, speed, finish reason and model time (`recordedSecs`). Neither has event timestamps (`startedAt` stays unset), so there is no trace timeline.
+- `features/agent-chat/metrics.ts` derives speed (output over decode time `genMs`, never over answer time) and context used (the last round, not the sum).
 - The runtime is injected: `AgentChat` takes `runtime?: AgentRuntime` (`runtime/adapter.ts`). Tests use `__tests__/fakeRuntime.ts`, and dev uses `dev/mockRuntime.ts`.
 - Auto-scroll is sticky. It follows the stream only while the reader is within 48px of the bottom. Otherwise it shows "Jump to latest". Sending a message re-pins the view to the bottom.
 
@@ -58,7 +60,7 @@ Both repos go in one parent directory: `agent-chat-ui/` and `agent-chat-api/`.
 - `features/agent-chat/ledger.ts` is a pure derivation from `AgentTurn` to gutter cells.
 - `components/chat/RunLedger.tsx` renders it as an `[88px gutter | content]` grid row per block.
 - `AgentTurnView.tsx` owns the shared 1 Hz tick, so only live turns re-render.
-- The ledger never invents figures. A turn with no timestamps shows only its time.
+- The ledger never invents figures. A turn with no timestamps shows only its time, plus recorded totals when `round_stats` supplied them.
 - Below 640px of thread width, the ledger collapses to an inline line (`useNarrow`, a ResizeObserver).
 
 **Markdown and links (`components/chat/Markdown.tsx`, `links.ts`).**

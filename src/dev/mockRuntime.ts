@@ -10,6 +10,8 @@
  *   (default)  reasoning -> 2 tools -> streamed markdown answer with a table -> usage -> done
  *   "approve"  approval_required; the run is parked until `approve()` resumes (or denies) it
  *   "fail"     a tool times out, then `error` + `done{failed}`
+ *   "local"    a local multi-round run: reasoning, read_file, reasoning, patch_file, a run_tests
+ *              approval, then the answer, with the local backend's timing figures
  *   "slow"     ~20 s of streamed text, for scroll / "Jump to latest" testing
  */
 import type { AgentRuntime, RunHandlers } from '../features/agent-chat/runtime/adapter.ts';
@@ -188,6 +190,51 @@ function longAnswer(): string {
   return Array.from({ length: 22 }, (_, i) => para(i + 1)).join('\n\n');
 }
 
+const roundUsage = (input: number, output: number, genMs: number, ttftMs: number): Step => ({
+  wait: 100,
+  emit: { type: 'usage', input, output, reasoning: null, genMs, promptMs: ttftMs - 40, ttftMs, cached: 0 },
+});
+
+/** A local run of several model rounds, ending in a `run_tests` approval like the gateway's. */
+function localScript(): { head: Step[]; approved: Step[]; denied: Step[] } {
+  const think = (text: string): Step[] => [
+    ...reasoningSteps(text, 900),
+    { wait: 80, emit: { type: 'reasoning_done' } },
+  ];
+  const call = (id: string, name: string, args: unknown, round: Step, output: string): Step[] => [
+    { wait: 150, emit: { type: 'tool_started', id, kind: 'function', name, args } },
+    round,
+    { wait: 600, emit: { type: 'tool_completed', id, status: 'done', output } },
+  ];
+  const args = JSON.stringify({ command: 'python -I -m pytest -q', changed_files: ['pricing.py'] });
+  return {
+    head: [
+      ...think('The discount looks wrong. Read the pricing module first.'),
+      ...call('call_read', 'read_file', { path: 'pricing.py' }, roundUsage(2100, 180, 2400, 620), 'def total(...)'),
+      ...think('The discount is applied twice. Patch it.'),
+      ...call('call_patch', 'patch_file', { path: 'pricing.py' }, roundUsage(2600, 240, 3100, 240), 'patched'),
+      {
+        wait: 300,
+        emit: { type: 'approval_required', id: 'apr_1', name: 'run_tests', server: 'workspace', args },
+      },
+      roundUsage(2900, 60, 800, 230),
+      { wait: 0, park: 'approval' },
+    ],
+    approved: [
+      { wait: 150, emit: { type: 'tool_started', id: 'call_test', kind: 'mcp', name: 'run_tests', server: 'workspace', args } },
+      { wait: 900, emit: { type: 'tool_completed', id: 'call_test', status: 'done', output: '{"ok": true}' } },
+      ...textSteps('Fixed the double discount in `pricing.py`. The tests pass.', 900),
+      roundUsage(3050, 90, 1150, 260),
+      done,
+    ],
+    denied: [
+      ...textSteps('I patched `pricing.py` but did not run the tests.', 700),
+      roundUsage(2980, 40, 520, 250),
+      done,
+    ],
+  };
+}
+
 /** Scenario script for a prompt. `approval` is the tail played after the user decides. */
 function scriptFor(prompt: string): { head: Step[]; approved?: Step[]; denied?: Step[] } {
   const p = prompt.toLowerCase();
@@ -195,6 +242,8 @@ function scriptFor(prompt: string): { head: Step[]; approved?: Step[]; denied?: 
     '**Planning the lookup.** Start with the vault notes on the basket, then pull prices for the window and compare sleeve returns.',
     2100,
   );
+
+  if (p.includes('local')) return localScript();
 
   if (p.includes('approve')) {
     return {

@@ -1,7 +1,8 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { act } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { createMockRuntime } from '../dev/mockRuntime.ts';
 import { AgentChat } from '../features/agent-chat/AgentChat.tsx';
 import { mapItems } from '../features/agent-chat/runtime/mapItems.ts';
 import { applyEvent, newAgentTurn } from '../features/agent-chat/state/reducer.ts';
@@ -134,5 +135,26 @@ describe('step order', () => {
     expect(steps.map((e) => e.textContent?.replace(/ for .*/, ''))).toEqual([
       'Thought', 'read_file', 'Thought', 'patch_file', 'run_tests', 'run_tests', 'Fixed.',
     ]);
+  });
+});
+
+describe('dev mock', () => {
+  it('plays the local multi-round scenario in order', async () => {
+    vi.useFakeTimers();
+    try {
+      const runtime = createMockRuntime();
+      const { runId } = await runtime.startTurn('conv_local_x', 'local run', []);
+      let turn = newAgentTurn('a', '');
+      runtime.events(runId, 0, { onEvent: (e) => (turn = applyEvent(turn, e)), onEnd: () => {}, onError: () => {} });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(turn.status).toBe('awaiting_approval');
+      await runtime.approve(runId, 'apr_1', true);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(turn.status).toBe('completed');
+      expect(turn.blocks.map((b) => b.type)).toEqual(['reasoning', 'tool', 'reasoning', 'tool', 'approval', 'tool', 'text']);
+      expect(turn.rounds).toHaveLength(4);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
