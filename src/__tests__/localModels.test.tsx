@@ -220,6 +220,7 @@ describe('AgentChat local multi-model routing', () => {
         text: 'Reloaded answer.',
         citations: [],
         usage: { input: 500, output: 200 },
+        rounds: [{ usage: { input: 500, output: 200 } }],
       },
     ];
     const fake = createFakeRuntime({

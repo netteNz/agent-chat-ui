@@ -172,6 +172,7 @@ describe('AgentChat history', () => {
       consents: [],
       text: 'The answer is **4**.',
       citations: [],
+      rounds: [],
     },
   ];
 

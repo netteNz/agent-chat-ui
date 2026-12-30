@@ -105,7 +105,9 @@ export function deriveLedger(turn: AgentTurn, nowSec: number = Date.now() / 1000
 
   const total = secs(turn.startedAt, turn.endedAt);
   const tokens = turn.usage ? turn.usage.input + turn.usage.output : undefined;
-  const tokenText = tokens != null ? `${tokens.toLocaleString()} tokens` : undefined;
+  // Over several rounds this is what was processed, not the context size: say it is a total.
+  const unit = turn.rounds.length > 1 ? 'total' : 'tokens';
+  const tokenText = tokens != null ? `${tokens.toLocaleString()} ${unit}` : undefined;
 
   let footer: LedgerCell | undefined;
   if (state === 'failed') footer = { text: 'Failed', tone: 'loss' };

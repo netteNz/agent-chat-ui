@@ -124,6 +124,7 @@ const SEEDED_THREAD: Turn[] = [
     consents: [],
     text: ANSWER,
     citations: [],
+    rounds: [],
   } satisfies AgentTurn,
 ];
 
@@ -141,6 +142,7 @@ const LOCAL_SEEDED_THREAD: Turn[] = [
     consents: [],
     text: 'Keep a `lastSeq` cursor outside the reconnect handler and ignore any event with `ev.seq <= lastSeq`.',
     citations: [],
+    rounds: [],
   } satisfies AgentTurn,
 ];
 

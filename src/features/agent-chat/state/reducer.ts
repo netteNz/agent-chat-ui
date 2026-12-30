@@ -1,4 +1,4 @@
-import type { AgentTurn, CitationRecord, ToolRecord, TurnBlock } from '../types.ts';
+import type { AgentTurn, CitationRecord, RoundUsage, ToolRecord, TurnBlock } from '../types.ts';
 import type { UiEvent } from '../runtime/events.ts';
 
 export function newAgentTurn(id: string, time: string): AgentTurn {
@@ -14,10 +14,12 @@ export function newAgentTurn(id: string, time: string): AgentTurn {
     consents: [],
     text: '',
     citations: [],
+    rounds: [],
   };
 }
 
 const str = (v: string | null | undefined): string | undefined => v ?? undefined;
+const num = (v: number | null | undefined): number | undefined => v ?? undefined;
 
 /** Whatever comes next, the reasoning stream and the current text segment are over. */
 function closeOpen(turn: AgentTurn, at: number): AgentTurn {
@@ -204,8 +206,18 @@ export function applyEvent(turn: AgentTurn, ev: UiEvent): AgentTurn {
     case 'usage': {
       // One usage event per upstream round (function loop); sum them.
       const u = base.usage;
+      const round: RoundUsage = {
+        input: ev.input,
+        output: ev.output,
+        reasoning: num(ev.reasoning),
+        genMs: num(ev.genMs),
+        promptMs: num(ev.promptMs),
+        ttftMs: num(ev.ttftMs),
+        cached: num(ev.cached),
+      };
       return {
         ...base,
+        rounds: [...base.rounds, { usage: round }],
         usage: {
           input: (u?.input ?? 0) + ev.input,
           output: (u?.output ?? 0) + ev.output,

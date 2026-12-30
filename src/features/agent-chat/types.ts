@@ -74,6 +74,23 @@ export type TurnBlock =
   | { type: 'approval'; id: string }
   | { type: 'consent'; index: number };
 
+/** Token figures of one model round. The timing fields come from local backends only. */
+export interface RoundUsage {
+  input: number;
+  output: number;
+  reasoning?: number;
+  /** Decode time, ms. */
+  genMs?: number;
+  promptMs?: number;
+  /** Time to first token, ms. */
+  ttftMs?: number;
+  cached?: number;
+}
+
+export interface RoundRecord {
+  usage?: RoundUsage;
+}
+
 export type TurnStatus =
   | 'streaming'
   | 'awaiting_approval'
@@ -97,7 +114,10 @@ export interface AgentTurn {
   /** Markdown, accumulated from text deltas. */
   text: string;
   citations: CitationRecord[];
+  /** Summed over rounds. Input counts the prompt once per round, so it is not the context size. */
   usage?: { input: number; output: number; reasoning?: number };
+  /** One per model round, in order. */
+  rounds: RoundRecord[];
   error?: { message: string; retryable: boolean };
   /** First / last event time (server seconds); drives the trace timeline. */
   startedAt?: number;
