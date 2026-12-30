@@ -113,6 +113,10 @@ const SEEDED_THREAD: Turn[] = [
     status: 'completed',
     reasoning: { text: '', live: false },
     // Reloaded history has no timestamps, so the ledger shows only the time (by design).
+    blocks: [
+      { type: 'tool', id: 'mt1' },
+      { type: 'text', text: ANSWER },
+    ],
     tools: [
       { id: 'mt1', kind: 'function', name: 'query_prices', args: { basket: 'energy' }, output: { ok: true }, status: 'done' },
     ],
@@ -131,6 +135,7 @@ const LOCAL_SEEDED_THREAD: Turn[] = [
     time: '08:40',
     status: 'completed',
     reasoning: { text: '', live: false },
+    blocks: [{ type: 'text', text: 'Keep a `lastSeq` cursor outside the reconnect handler and ignore any event with `ev.seq <= lastSeq`.' }],
     tools: [],
     approvals: [],
     consents: [],

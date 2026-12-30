@@ -62,6 +62,18 @@ export interface CitationRecord {
   fileId?: string;
 }
 
+/**
+ * One step of an agent turn, in the order it happened. Tools and approvals are referenced by id
+ * so their state lives in one place; consents by index into `consents`. Times are server seconds
+ * and absent on reloaded turns.
+ */
+export type TurnBlock =
+  | { type: 'reasoning'; text: string; live: boolean; startedAt?: number; endedAt?: number }
+  | { type: 'text'; itemId?: string; text: string; startedAt?: number; endedAt?: number }
+  | { type: 'tool'; id: string }
+  | { type: 'approval'; id: string }
+  | { type: 'consent'; index: number };
+
 export type TurnStatus =
   | 'streaming'
   | 'awaiting_approval'
@@ -76,6 +88,8 @@ export interface AgentTurn {
   time: string;
   status: TurnStatus;
   runId?: string;
+  /** Render order. `text`, `reasoning`, `tools` and `approvals` below are the flat views of it. */
+  blocks: TurnBlock[];
   reasoning: { text: string; live: boolean; startedAt?: number; endedAt?: number };
   tools: ToolRecord[];
   approvals: ApprovalRecord[];

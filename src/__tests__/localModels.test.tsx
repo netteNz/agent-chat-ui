@@ -212,6 +212,7 @@ describe('AgentChat local multi-model routing', () => {
         role: 'agent',
         time: '',
         status: 'completed',
+        blocks: [{ type: 'text', text: 'Reloaded answer.' }],
         reasoning: { text: '', live: false },
         tools: [],
         approvals: [],

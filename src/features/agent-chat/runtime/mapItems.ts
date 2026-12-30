@@ -21,6 +21,14 @@ export function mapItems(items: RawItem[]): Turn[] {
   const turns: Turn[] = [];
   let agent: AgentTurn | null = null;
 
+  // Function calls that needed approval, by call_id order of their requests. Live, the card
+  // appears first and the tool only once it runs, so the tool block moves behind the round's cards.
+  let gated: string[] = [];
+  const placeGated = () => {
+    if (agent) for (const id of gated) agent.blocks.push({ type: 'tool', id });
+    gated = [];
+  };
+
   const agentTurn = (it: Obj): AgentTurn => {
     if (!agent) {
       agent = { ...newAgentTurn(`a_${asStr(it.id) ?? turns.length}`, clock(it.created_at)), status: 'completed' };
@@ -32,6 +40,8 @@ export function mapItems(items: RawItem[]): Turn[] {
   for (const raw of items) {
     const it = asObj(raw);
     const type = asStr(it.type) ?? '';
+
+    if (type !== 'mcp_approval_request') placeGated();
 
     if (type === 'message' && it.role === 'user') {
       agent = null;
@@ -57,7 +67,10 @@ export function mapItems(items: RawItem[]): Turn[] {
       const t = agentTurn(it);
       const parts = Array.isArray(it.content) ? it.content.map(asObj) : [];
       const text = parts.map((p) => asStr(p.text) ?? '').join('');
-      t.text = t.text ? `${t.text}\n\n${text}` : text;
+      if (text) {
+        t.text = t.text ? `${t.text}\n\n${text}` : text;
+        t.blocks.push({ type: 'text', itemId: asStr(it.id), text });
+      }
       for (const p of parts) {
         for (const a of Array.isArray(p.annotations) ? p.annotations.map(asObj) : []) {
           const c: CitationRecord | null =
@@ -77,13 +90,33 @@ export function mapItems(items: RawItem[]): Turn[] {
     if (type === 'reasoning') {
       const t = agentTurn(it);
       const summary = Array.isArray(it.summary) ? it.summary.map((s) => asStr(asObj(s).text) ?? '') : [];
-      t.reasoning = { ...t.reasoning, text: [t.reasoning.text, ...summary].filter(Boolean).join('\n\n') };
+      const segment = summary.filter(Boolean).join('\n\n');
+      if (segment) {
+        t.reasoning = { ...t.reasoning, text: [t.reasoning.text, segment].filter(Boolean).join('\n\n') };
+        const last = t.blocks[t.blocks.length - 1];
+        // Adjacent reasoning items read as one segment, as they do live.
+        if (last?.type === 'reasoning') last.text = `${last.text}\n\n${segment}`;
+        else t.blocks.push({ type: 'reasoning', text: segment, live: false });
+      }
       continue;
     }
 
     if (type === 'mcp_approval_request') {
-      agentTurn(it).approvals.push({
-        id: asStr(it.id) ?? '',
+      const t = agentTurn(it);
+      const id = asStr(it.id) ?? '';
+      // call_id is private to the backend: used only to pair the card with its function_call.
+      const callId = asStr(it.call_id);
+      const tool = callId ? t.tools.find((x) => x.id === callId) : undefined;
+      if (tool) {
+        // Match the live event, which reports an approved call as an MCP tool of that server.
+        tool.kind = 'mcp';
+        tool.server = asStr(it.server_label);
+        t.blocks = t.blocks.filter((b) => !(b.type === 'tool' && b.id === tool.id));
+        gated.push(tool.id);
+      }
+      t.blocks.push({ type: 'approval', id });
+      t.approvals.push({
+        id,
         name: asStr(it.name) ?? '',
         server: asStr(it.server_label),
         args: it.arguments,
@@ -126,7 +159,9 @@ export function mapItems(items: RawItem[]): Turn[] {
         status: failed ? 'failed' : 'done',
       };
       t.tools.push(tool);
+      t.blocks.push({ type: 'tool', id: tool.id });
     }
   }
+  placeGated();
   return turns;
 }

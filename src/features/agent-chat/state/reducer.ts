@@ -1,4 +1,4 @@
-import type { AgentTurn, CitationRecord, ToolRecord } from '../types.ts';
+import type { AgentTurn, CitationRecord, ToolRecord, TurnBlock } from '../types.ts';
 import type { UiEvent } from '../runtime/events.ts';
 
 export function newAgentTurn(id: string, time: string): AgentTurn {
@@ -7,6 +7,7 @@ export function newAgentTurn(id: string, time: string): AgentTurn {
     role: 'agent',
     time,
     status: 'streaming',
+    blocks: [],
     reasoning: { text: '', live: false },
     tools: [],
     approvals: [],
@@ -17,6 +18,39 @@ export function newAgentTurn(id: string, time: string): AgentTurn {
 }
 
 const str = (v: string | null | undefined): string | undefined => v ?? undefined;
+
+/** Whatever comes next, the reasoning stream and the current text segment are over. */
+function closeOpen(turn: AgentTurn, at: number): AgentTurn {
+  const last = turn.blocks[turn.blocks.length - 1];
+  const open =
+    last &&
+    ((last.type === 'reasoning' && last.live) || (last.type === 'text' && last.endedAt == null));
+  if (!open && !turn.reasoning.live) return turn;
+  return {
+    ...turn,
+    blocks: open
+      ? [
+          ...turn.blocks.slice(0, -1),
+          last.type === 'reasoning' ? { ...last, live: false, endedAt: at } : { ...last, endedAt: at },
+        ]
+      : turn.blocks,
+    reasoning: turn.reasoning.live ? { ...turn.reasoning, live: false, endedAt: at } : turn.reasoning,
+  };
+}
+
+function pushBlock(turn: AgentTurn, block: TurnBlock, at: number): AgentTurn {
+  const closed = closeOpen(turn, at);
+  return { ...closed, blocks: [...closed.blocks, block] };
+}
+
+/** A tool keeps the place where it first appeared, however often it is announced again. */
+const placeTool = (turn: AgentTurn, id: string, at: number): AgentTurn =>
+  turn.blocks.some((b) => b.type === 'tool' && b.id === id)
+    ? turn
+    : pushBlock(turn, { type: 'tool', id }, at);
+
+/** Segments read as separate paragraphs in the flat `text` / `reasoning.text`. */
+const joinSegment = (all: string, delta: string): string => (all ? `${all}\n\n${delta}` : delta);
 
 function upsertTool(tools: ToolRecord[], next: ToolRecord): ToolRecord[] {
   const i = tools.findIndex((t) => t.id === next.id);
@@ -67,21 +101,36 @@ export function applyEvent(turn: AgentTurn, ev: UiEvent): AgentTurn {
   switch (ev.type) {
     case 'run_started':
       return base;
-    case 'reasoning_delta':
+    case 'reasoning_delta': {
+      // Adjacent reasoning is one segment (Foundry sends several summary parts, each with its own
+      // done). Anything in between (tool, approval, text) starts a new one.
+      const last = base.blocks[base.blocks.length - 1];
+      const same = last?.type === 'reasoning' ? last : undefined;
+      const next = same
+        ? {
+            ...base,
+            blocks: [
+              ...base.blocks.slice(0, -1),
+              { type: 'reasoning' as const, text: same.text + ev.delta, live: true, startedAt: same.startedAt },
+            ],
+          }
+        : pushBlock(base, { type: 'reasoning', text: ev.delta, live: true, startedAt: ev.at }, ev.at);
       return {
-        ...base,
+        ...next,
         reasoning: {
-          text: base.reasoning.text + ev.delta,
+          text: same ? base.reasoning.text + ev.delta : joinSegment(base.reasoning.text, ev.delta),
           live: true,
           startedAt: base.reasoning.startedAt ?? ev.at,
         },
       };
+    }
     case 'reasoning_done':
-      return { ...base, reasoning: { ...base.reasoning, live: false, endedAt: ev.at } };
-    case 'tool_started':
+      return base.reasoning.live ? closeOpen(base, ev.at) : base;
+    case 'tool_started': {
+      const placed = placeTool(base, ev.id, ev.at);
       return {
-        ...base,
-        tools: upsertTool(base.tools, {
+        ...placed,
+        tools: upsertTool(placed.tools, {
           id: ev.id,
           kind: ev.kind,
           name: ev.name,
@@ -91,6 +140,7 @@ export function applyEvent(turn: AgentTurn, ev: UiEvent): AgentTurn {
           startedAt: ev.at,
         }),
       };
+    }
     case 'tool_completed': {
       const existing = base.tools.find((t) => t.id === ev.id);
       const done: ToolRecord = {
@@ -101,17 +151,18 @@ export function applyEvent(turn: AgentTurn, ev: UiEvent): AgentTurn {
         error: str(ev.error),
         endedAt: ev.at,
       };
+      const placed = placeTool(base, ev.id, ev.at);
       return {
-        ...base,
+        ...placed,
         tools: existing
-          ? base.tools.map((t) => (t.id === ev.id ? done : t))
-          : [...base.tools, done],
+          ? placed.tools.map((t) => (t.id === ev.id ? done : t))
+          : [...placed.tools, done],
       };
     }
     case 'approval_required':
       if (base.approvals.some((a) => a.id === ev.id)) return base;
       return {
-        ...base,
+        ...pushBlock(base, { type: 'approval', id: ev.id }, ev.at),
         status: 'awaiting_approval',
         approvals: [
           ...base.approvals,
@@ -121,18 +172,28 @@ export function applyEvent(turn: AgentTurn, ev: UiEvent): AgentTurn {
     case 'approval_resolved':
       return settleApproval(base, ev.id, ev.approved, ev.source);
     case 'consent_required':
-      return { ...base, consents: [...base.consents, { url: ev.url, server: str(ev.server) }] };
-    case 'text_delta':
       return {
-        ...base,
-        status: base.status === 'awaiting_approval' ? 'streaming' : base.status,
-        text: base.text + ev.delta,
-        textStartedAt: base.textStartedAt ?? ev.at,
-        // Answer text means any reasoning stream is over.
-        reasoning: base.reasoning.live
-          ? { ...base.reasoning, live: false, endedAt: ev.at }
-          : base.reasoning,
+        ...pushBlock(base, { type: 'consent', index: base.consents.length }, ev.at),
+        consents: [...base.consents, { url: ev.url, server: str(ev.server) }],
       };
+    case 'text_delta': {
+      const status = base.status === 'awaiting_approval' ? ('streaming' as const) : base.status;
+      // Answer text means any reasoning stream is over.
+      const last = base.blocks[base.blocks.length - 1];
+      const same = last?.type === 'text' && last.itemId === ev.itemId ? last : undefined;
+      const next = same
+        ? {
+            ...base,
+            blocks: [...base.blocks.slice(0, -1), { ...same, text: same.text + ev.delta, endedAt: undefined }],
+          }
+        : pushBlock(base, { type: 'text', itemId: ev.itemId, text: ev.delta, startedAt: ev.at }, ev.at);
+      return {
+        ...next,
+        status,
+        text: same ? base.text + ev.delta : joinSegment(base.text, ev.delta),
+        textStartedAt: base.textStartedAt ?? ev.at,
+      };
+    }
     case 'citation': {
       const c: CitationRecord = { title: str(ev.title), url: str(ev.url), fileId: str(ev.fileId) };
       const dup = base.citations.some((x) =>
@@ -158,12 +219,9 @@ export function applyEvent(turn: AgentTurn, ev: UiEvent): AgentTurn {
       // Any terminal status but completed (failed, cancelled, incomplete) can't finish a running tool.
       const closed = ev.status !== 'completed';
       return {
-        ...base,
+        ...closeOpen(base, ev.at),
         status: ev.status,
         endedAt: ev.at,
-        reasoning: base.reasoning.live
-          ? { ...base.reasoning, live: false, endedAt: ev.at }
-          : base.reasoning,
         // Nothing can answer an approval once the run is over: drop the buttons.
         approvals: base.approvals.map((a) =>
           a.state === 'pending' ? { ...a, state: 'unknown' as const } : a,

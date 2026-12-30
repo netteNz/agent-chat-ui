@@ -81,16 +81,21 @@ function buildSpans(turn: AgentTurn): { spans: SpanData[]; total: number } {
   const end = turn.endedAt ?? turn.tools.reduce((m, t) => Math.max(m, t.endedAt ?? t.startedAt ?? 0), t0);
   const total = Math.max(end - t0, 0.1);
   const spans: SpanData[] = [];
-  const r = turn.reasoning;
-  if (r.startedAt != null) {
+  // One model span per reasoning / answer segment; the first keeps the plain id.
+  let reasoned = 0;
+  let answered = 0;
+  const spanId = (base: string, n: number) => (n === 0 ? base : `${base}:${n}`);
+  for (const b of turn.blocks) {
+    if ((b.type !== 'reasoning' && b.type !== 'text') || b.startedAt == null) continue;
+    const thinking = b.type === 'reasoning';
     spans.push({
-      id: 'reasoning',
-      name: 'reasoning',
+      id: thinking ? spanId('reasoning', reasoned++) : spanId('message', answered++),
+      name: thinking ? 'reasoning' : 'message',
       kind: 'model',
-      target: 'summary',
-      start: r.startedAt - t0,
-      duration: Math.max((r.endedAt ?? end) - r.startedAt, 0),
-      output: r.text,
+      target: thinking ? 'summary' : 'answer',
+      start: b.startedAt - t0,
+      duration: Math.max((b.endedAt ?? end) - b.startedAt, 0),
+      output: thinking ? b.text : undefined,
     });
   }
   for (const t of turn.tools) {
@@ -104,16 +109,6 @@ function buildSpans(turn: AgentTurn): { spans: SpanData[]; total: number } {
       duration: Math.max((t.endedAt ?? end) - s, 0),
       input: formatValue(t.args) || undefined,
       output: formatValue(t.error ?? t.output) || undefined,
-    });
-  }
-  if (turn.textStartedAt != null) {
-    spans.push({
-      id: 'message',
-      name: 'message',
-      kind: 'model',
-      target: 'answer',
-      start: turn.textStartedAt - t0,
-      duration: Math.max(end - turn.textStartedAt, 0),
     });
   }
   return { spans: spans.sort((a, b) => a.start - b.start), total };

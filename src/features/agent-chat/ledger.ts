@@ -40,6 +40,8 @@ export interface TurnLedger {
   tools: Record<string, LedgerCell>;
   approval?: LedgerCell;
   answer?: LedgerCell;
+  /** One entry per `turn.blocks`, in the same order. */
+  blocks: (LedgerCell | undefined)[];
   /** The last entry: total + tokens when finished, "Failed" / "Stopped" otherwise. */
   footer?: LedgerCell;
   /** Narrow-thread fallback: the same facts as one inline line, [time, duration?, tokens?]. */
@@ -83,7 +85,23 @@ export function deriveLedger(turn: AgentTurn, nowSec: number = Date.now() / 1000
     }
   }
 
-  const pending = turn.approvals.some((a) => a.state === 'pending');
+  const firstPending = turn.approvals.find((a) => a.state === 'pending');
+  const waiting: LedgerCell | undefined = firstPending
+    ? { text: 'Waiting for you', tone: 'wait' }
+    : undefined;
+  const blocks = turn.blocks.map((b) => {
+    switch (b.type) {
+      case 'reasoning':
+      case 'text':
+        return cell(offset(turn, b.startedAt));
+      case 'tool':
+        return tools[b.id];
+      case 'approval':
+        return b.id === firstPending?.id ? waiting : undefined;
+      default:
+        return undefined;
+    }
+  });
 
   const total = secs(turn.startedAt, turn.endedAt);
   const tokens = turn.usage ? turn.usage.input + turn.usage.output : undefined;
@@ -105,8 +123,9 @@ export function deriveLedger(turn: AgentTurn, nowSec: number = Date.now() / 1000
     state,
     reasoning: turn.reasoning.text ? cell(offset(turn, turn.reasoning.startedAt)) : undefined,
     tools,
-    approval: pending ? { text: 'Waiting for you', tone: 'wait' } : undefined,
+    approval: waiting,
     answer: turn.text ? cell(offset(turn, turn.textStartedAt)) : undefined,
+    blocks,
     footer,
     summary: [
       turn.time,
