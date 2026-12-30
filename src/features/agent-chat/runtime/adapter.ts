@@ -4,6 +4,7 @@ import {
   type AgentInfo,
   type ConversationSummary,
   type ModelsResponse,
+  type RawItem,
   type UploadedFile,
 } from './api.ts';
 import type { UiEvent } from './events.ts';
@@ -65,7 +66,18 @@ export function createHttpRuntime(): AgentRuntime {
       return all;
     },
     createConversation: async (title, options) => (await api.createConversation(title, options)).id,
-    loadThread: async (id) => mapItems((await api.listItems(id)).items),
+    loadThread: async (id) => {
+      // Same paging rules as listConversations: without them only the oldest page would load.
+      const all: RawItem[] = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < 50; page++) {
+        const res = await api.listItems(id, cursor);
+        all.push(...res.items);
+        if (!res.hasMore || !res.next || res.next === cursor) break;
+        cursor = res.next;
+      }
+      return mapItems(all);
+    },
     activeRun: async (id) => (await api.activeRun(id)).run,
     startTurn: (id, text, files) => api.startTurn(id, text, files),
     events: (runId, afterSeq, h) =>

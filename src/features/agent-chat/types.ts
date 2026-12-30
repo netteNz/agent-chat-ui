@@ -89,6 +89,10 @@ export interface RoundUsage {
 
 export interface RoundRecord {
   usage?: RoundUsage;
+  /** Reloaded rounds only: why the model stopped, and its wall-clock bounds in seconds. */
+  finishReason?: string;
+  startedAt?: number;
+  endedAt?: number;
 }
 
 export type TurnStatus =
@@ -118,6 +122,13 @@ export interface AgentTurn {
   usage?: { input: number; output: number; reasoning?: number };
   /** One per model round, in order. */
   rounds: RoundRecord[];
+  /** Why an incomplete turn stopped, e.g. `max_output_tokens`. */
+  stopReason?: string;
+  /**
+   * Reloaded turns: seconds spent in model rounds, summed. Tool runs and approval waits fall
+   * between rounds and are not in it.
+   */
+  recordedSecs?: number;
   error?: { message: string; retryable: boolean };
   /** First / last event time (server seconds); drives the trace timeline. */
   startedAt?: number;
@@ -131,15 +142,16 @@ export const isActive = (t: AgentTurn): boolean =>
   t.status === 'streaming' || t.status === 'awaiting_approval';
 
 /**
- * True for a finished turn rebuilt from conversation history (`mapItems`): Foundry items carry no
- * timestamps, usage or run id, so there is no timing to show.
+ * True for a finished turn rebuilt from conversation history (`mapItems`): items carry no event
+ * timestamps or run id, so there is no timeline to draw. Local history does keep token figures
+ * and round times (`rounds`); Foundry history keeps neither.
  *
  * Invariant: every client-side terminal transition (closeFailed, failTurn, stop) goes through
- * `applyEvent(done)`, which stamps `startedAt`. So `completed && startedAt == null` can only be a
+ * `applyEvent(done)`, which stamps `startedAt`. So a finished turn without one can only be a
  * history turn. `runId` and `error` can't be used instead: a failed live turn also lacks a runId
  * when the POST never returned, and history turns can't carry an error at all.
  */
-export const isUntimed = (t: AgentTurn): boolean => t.status === 'completed' && t.startedAt == null;
+export const isUntimed = (t: AgentTurn): boolean => !isActive(t) && t.startedAt == null;
 
 export interface QueueItem {
   id: string;

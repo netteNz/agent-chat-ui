@@ -119,8 +119,10 @@ export const api = {
         ...(options?.vaultTools !== undefined ? { vaultTools: options.vaultTools } : {}),
       }),
     ),
-  listItems: (conversationId: string) =>
-    request<{ items: RawItem[]; hasMore: boolean }>(`/conversations/${conversationId}/items`),
+  listItems: (conversationId: string, after?: string) =>
+    request<{ items: RawItem[]; hasMore: boolean; next?: string | null }>(
+      `/conversations/${conversationId}/items${after ? `?after=${encodeURIComponent(after)}` : ''}`,
+    ),
   activeRun: (conversationId: string) =>
     request<{ run: { id: string; status: string } | null }>(
       `/conversations/${conversationId}/active-run`,

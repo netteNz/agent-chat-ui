@@ -15,7 +15,7 @@ import { Button } from '../../components/core/Button.tsx';
 import { Icon } from '../../components/core/Icon.tsx';
 import { IconButton } from '../../components/core/IconButton.tsx';
 import { deriveLedger, fmtSecs, secs } from './ledger.ts';
-import type { AgentTurn, ToolRecord } from './types.ts';
+import { isUntimed, type AgentTurn, type ToolRecord } from './types.ts';
 
 /** Foundry tool record -> design-system ToolCall row. */
 function toToolCall(t: ToolRecord): ToolCall {
@@ -72,6 +72,17 @@ export function AgentTurnView({
   const live = turn.status === 'streaming' || turn.status === 'awaiting_approval';
   // Only a live turn ticks; finished turns never subscribe, so history costs no re-renders.
   const now = useNow(live);
+  // Claim "no answer" only when we know the run finished: a live turn, or stored rounds whose
+  // last one didn't ask for tools. Anything that already explains the silence wins.
+  const lastRound = turn.rounds[turn.rounds.length - 1];
+  const noAnswer =
+    turn.status === 'completed' &&
+    !turn.text.trim() &&
+    (!isUntimed(turn) || (lastRound != null && lastRound.finishReason !== 'tool_calls')) &&
+    !turn.error &&
+    turn.consents.length === 0 &&
+    !turn.tools.some((t) => t.status === 'cancelled') &&
+    !turn.approvals.some((a) => a.state === 'pending' || a.state === 'unknown');
   const ledger = deriveLedger(turn, now);
 
   return (
@@ -256,8 +267,16 @@ export function AgentTurnView({
         {turn.status === 'incomplete' && (
           <LedgerRow narrow={narrow} cell={ledger.footer}>
             <div className="text-ui text-text-muted">
-              The response was cut off before it finished.
+              {turn.stopReason === 'max_output_tokens'
+                ? 'Stopped at the output token limit'
+                : 'The response was cut off before it finished.'}
             </div>
+          </LedgerRow>
+        )}
+
+        {noAnswer && (
+          <LedgerRow narrow={narrow}>
+            <div className="text-ui text-text-muted">The model finished without an answer</div>
           </LedgerRow>
         )}
 

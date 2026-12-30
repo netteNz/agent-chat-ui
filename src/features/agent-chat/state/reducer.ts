@@ -234,6 +234,7 @@ export function applyEvent(turn: AgentTurn, ev: UiEvent): AgentTurn {
         ...closeOpen(base, ev.at),
         status: ev.status,
         endedAt: ev.at,
+        stopReason: ev.status === 'incomplete' ? str(ev.reason) : undefined,
         // Nothing can answer an approval once the run is over: drop the buttons.
         approvals: base.approvals.map((a) =>
           a.state === 'pending' ? { ...a, state: 'unknown' as const } : a,

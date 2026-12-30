@@ -4,8 +4,8 @@ import type { AgentTurn } from './types.ts';
  * Run ledger: pure derivation of the gutter entries shown beside an agent turn.
  *
  * Everything here comes from timestamps the backend stamps on events (`at`, in server seconds)
- * and from `usage`. Turns rebuilt from history (mapItems.ts) carry neither, so for them the
- * ledger yields only the clock `time`; we never invent figures.
+ * and from `usage`. Turns rebuilt from history (mapItems.ts) carry no event timestamps: local ones
+ * show the recorded totals only, others just the clock `time`. We never invent figures.
  */
 
 /** Seconds between two optional timestamps; undefined if either is missing or they run backwards. */
@@ -103,7 +103,8 @@ export function deriveLedger(turn: AgentTurn, nowSec: number = Date.now() / 1000
     }
   });
 
-  const total = secs(turn.startedAt, turn.endedAt);
+  // Live: wall time of the run. Reloaded: the summed model rounds (see AgentTurn.recordedSecs).
+  const total = secs(turn.startedAt, turn.endedAt) ?? turn.recordedSecs;
   const tokens = turn.usage ? turn.usage.input + turn.usage.output : undefined;
   // Over several rounds this is what was processed, not the context size: say it is a total.
   const unit = turn.rounds.length > 1 ? 'total' : 'tokens';

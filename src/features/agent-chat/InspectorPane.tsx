@@ -379,7 +379,10 @@ export function InspectorPane({
                 {/* Gap-on-rule 6-tile trace summary grid, 3 wide */}
                 <div className="grid grid-cols-6 gap-[1px] bg-rule-strong border border-rule-strong rounded-xl overflow-hidden">
                   {[
-                    { label: 'Duration', value: traceTurn.endedAt != null ? `${trace.total.toFixed(1)}s` : '—' },
+                    traceTurn.endedAt == null && traceTurn.recordedSecs != null
+                      ? // Reloaded: only the model rounds were timed, not tools or approval waits.
+                        { label: 'Model time', value: `${traceTurn.recordedSecs.toFixed(1)}s` }
+                      : { label: 'Duration', value: traceTurn.endedAt != null ? `${trace.total.toFixed(1)}s` : '—' },
                     { label: 'Tool calls', value: String(traceTurn.tools.length) },
                     { label: 'Context used', value: context != null ? context.toLocaleString() : '—' },
                     { label: 'Total input', value: traceTurn.usage ? traceTurn.usage.input.toLocaleString() : '—' },
@@ -393,7 +396,7 @@ export function InspectorPane({
                   ))}
                 </div>
                 {traceTurn.rounds.length > 0 && <RoundTable turn={traceTurn} />}
-                {untimed && <p className="m-0 text-ui text-text-muted">Timing and usage aren't kept for reloaded turns.</p>}
+                {untimed && traceTurn.rounds.length === 0 && <p className="m-0 text-ui text-text-muted">Timing and usage aren't kept for reloaded turns.</p>}
               </div>
 
               {!untimed && (
