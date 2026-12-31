@@ -1,4 +1,5 @@
 import React from 'react';
+import { PaneResizer } from '../../components/panes/PaneResizer.tsx';
 import { HistoryPane } from './HistoryPane.tsx';
 import { InspectorPane } from './InspectorPane.tsx';
 import { NavRail } from './NavRail.tsx';
@@ -6,6 +7,7 @@ import type { AgentRuntime } from './runtime/adapter.ts';
 import { useAgentChat } from './state/useAgentChat.ts';
 import { ThreadPane } from './ThreadPane.tsx';
 import type { LayoutMode, LegacyLayoutMode } from './types.ts';
+import { usePaneSizes } from './usePaneSizes.ts';
 
 export interface AgentChatProps {
   /** Legacy names (chat-first, artifact-first, focus) are still accepted. */
@@ -42,6 +44,15 @@ export function AgentChat({
     return () => window.removeEventListener('keydown', onKey);
   }, [sheet, setInspOpen]);
 
+  const artifactLayout = chat.layout === 'artifact';
+  const panes = usePaneSizes({
+    rootRef: chat.rootRef,
+    histOpen: chat.effectiveHistOpen,
+    artifact: artifactLayout,
+    enabled: !chat.compact,
+  });
+  const inspFull = chat.inspFullscreen && chat.effectiveInspOpen;
+
   const histWidth = chat.effectiveHistOpen ? 'var(--history-w)' : '0px';
   const gridTemplateColumns = sheet
     ? `var(--rail-w) ${histWidth} minmax(0,1fr) 0px`
@@ -59,6 +70,7 @@ export function AgentChat({
       onDragOver={(e) => e.dataTransfer?.types.includes('Files') && e.preventDefault()}
       onDrop={chat.handleDrop}
       style={{
+        ...panes.style,
         height: frameHeight,
         gridTemplateColumns,
         transition: 'grid-template-columns var(--dur-med) var(--ease-in-out)',
@@ -163,6 +175,23 @@ export function AgentChat({
           onToggleFeedback={chat.toggleFeedback}
           onRetryTurn={chat.retryFromTurn}
           onStarter={chat.fillDraft}
+        />
+      )}
+
+      {!chat.compact && chat.effectiveHistOpen && !inspFull && (
+        <PaneResizer
+          label="Resize conversations"
+          className="col-start-3 justify-self-start -ml-0.5"
+          {...panes.resizerProps('history')}
+        />
+      )}
+      {!chat.compact && chat.effectiveInspOpen && !inspFull && (
+        // Artifact layout fixes the thread's width instead, so the same handle resizes that.
+        <PaneResizer
+          key={artifactLayout ? 'thread' : 'inspector'}
+          label={artifactLayout ? 'Resize thread' : 'Resize inspector'}
+          className="col-start-4 justify-self-start"
+          {...panes.resizerProps(artifactLayout ? 'thread' : 'inspector')}
         />
       )}
 
