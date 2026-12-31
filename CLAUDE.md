@@ -69,6 +69,12 @@ Both repos go in one parent directory: `agent-chat-ui/` and `agent-chat-api/`.
 - `obsidian://open` with only `vault` and `file` is the only non-http scheme allowed, through `isObsidianOpenUri`.
 - Citation pills and Inspector Sources use the same helpers.
 
+**Benchmarks (`features/benchmarks/`).**
+- The nav button appears only when `GET /api/benchmarks/status` answers `enabled: true`, which needs `BENCHMARKS_DIR` in the backend's `.env`. A 404 or HTML means no. A network error or 5xx is retried (`watchBenchmarks`), because the backend may still be starting.
+- The pane is its own lazy chunk. It stays mounted but hidden after the first visit, and `active: false` stops its requests.
+- Pass rates are compared only among the runs that cover the most tasks (`widest`).
+- During an auto-serve run the backend answers `423` to local messages and approvals. The turn shows the message, and an approval goes back to pending.
+
 **UI shell and design system.**
 - `AgentChat.tsx` composes `NavRail`, `HistoryPane`, `ThreadPane` and `InspectorPane` (Artifact, Trace and Files) in three layouts, set by `?layout=`.
 - Below 900px the layout switcher hides and the inspector becomes an overlay sheet.
