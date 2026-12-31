@@ -63,6 +63,8 @@ const LAYOUT_OPTIONS: { value: LayoutMode; label: string; hint: string }[] = [
 const MENU_ID = 'composer-menu';
 
 export interface ThreadPaneProps {
+  /** Keeps the pane mounted but out of the layout, accessibility tree and tab order. */
+  hidden?: boolean;
   agent: AgentInfo | null;
   agentError: string | null;
   models: ModelOption[];
@@ -157,6 +159,7 @@ function Notice({ children, tone = 'error' }: { children: React.ReactNode; tone?
 }
 
 export function ThreadPane({
+  hidden = false,
   agent,
   agentError,
   models,
@@ -285,7 +288,10 @@ export function ThreadPane({
   };
 
   return (
-    <main className="col-start-3 row-start-1 flex flex-col min-w-0 min-h-0 bg-surface-app">
+    <main
+      hidden={hidden}
+      className="col-start-3 row-start-1 flex flex-col min-w-0 min-h-0 bg-surface-app"
+    >
       <div aria-live="polite" role="status" className="sr-only">
         <span key={announcement.n}>{announcement.text}</span>
       </div>

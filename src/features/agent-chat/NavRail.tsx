@@ -9,6 +9,10 @@ export interface NavRailProps {
   activeTab: InspectorTab;
   onToggleHist: () => void;
   onOpenTab: (tab: InspectorTab) => void;
+  /** The backend runs benchmarks (local deploys only); otherwise the entry isn't rendered. */
+  benchmarksAvailable?: boolean;
+  benchmarksActive?: boolean;
+  onToggleBenchmarks?: () => void;
 }
 
 export function NavRail({
@@ -18,6 +22,9 @@ export function NavRail({
   activeTab,
   onToggleHist,
   onOpenTab,
+  benchmarksAvailable = false,
+  benchmarksActive = false,
+  onToggleBenchmarks,
 }: NavRailProps) {
   return (
     <nav
@@ -55,6 +62,15 @@ export function NavRail({
         active={inspOpen && activeTab === 'files'}
         onClick={() => onOpenTab('files')}
       />
+      {benchmarksAvailable && (
+        <IconButton
+          icon="bar-chart-3"
+          label="Benchmarks"
+          size={40}
+          active={benchmarksActive}
+          onClick={onToggleBenchmarks}
+        />
+      )}
     </nav>
   );
 }

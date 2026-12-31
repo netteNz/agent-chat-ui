@@ -1,13 +1,20 @@
 import React from 'react';
 import { PaneResizer } from '../../components/panes/PaneResizer.tsx';
+import { BenchmarksBoundary } from '../benchmarks/BenchmarksBoundary.tsx';
+import { watchBenchmarks } from '../benchmarks/api.ts';
 import { HistoryPane } from './HistoryPane.tsx';
 import { InspectorPane } from './InspectorPane.tsx';
 import { NavRail } from './NavRail.tsx';
 import type { AgentRuntime } from './runtime/adapter.ts';
 import { useAgentChat } from './state/useAgentChat.ts';
 import { ThreadPane } from './ThreadPane.tsx';
-import type { LayoutMode, LegacyLayoutMode } from './types.ts';
+import type { InspectorTab, LayoutMode, LegacyLayoutMode } from './types.ts';
 import { usePaneSizes } from './usePaneSizes.ts';
+
+// Its own chunk: deployments without benchmarks never download it.
+const BenchmarksPane = React.lazy(() =>
+  import('../benchmarks/BenchmarksPane.tsx').then((m) => ({ default: m.BenchmarksPane })),
+);
 
 export interface AgentChatProps {
   /** Legacy names (chat-first, artifact-first, focus) are still accepted. */
@@ -23,18 +30,63 @@ export function AgentChat({
   frameHeight = '100dvh',
   runtime,
 }: AgentChatProps) {
-  const chat = useAgentChat({ layout: controlledLayout, runtime });
+  const [activeView, setActiveView] = React.useState<'chat' | 'benchmarks'>('chat');
+  const inBenchmarks = activeView === 'benchmarks';
+  const chat = useAgentChat({ layout: controlledLayout, runtime, threadHidden: inBenchmarks });
   const agentName = chat.agent?.name ?? 'Agent';
 
+  const [benchmarksAvailable, setBenchmarksAvailable] = React.useState(false);
+  // Mounted on first visit and then kept (hidden), so its selections and last run survive.
+  const [benchmarksOpened, setBenchmarksOpened] = React.useState(false);
+  // Switching views must not animate the columns: the thread would still be reflowing after its
+  // scroll position was restored. Turns back on only after the chat view has been committed.
+  const [gridAnimates, setGridAnimates] = React.useState(true);
+  React.useEffect(() => setGridAnimates(!inBenchmarks), [inBenchmarks]);
+  React.useEffect(() => watchBenchmarks(() => setBenchmarksAvailable(true)), []);
+
+  // The inspector belongs to a conversation, so the Benchmarks view takes its space.
+  const inspVisible = chat.effectiveInspOpen && !inBenchmarks;
+  const inspFullscreen = chat.inspFullscreen && inspVisible;
   // Compact (<900px): the inspector floats over the thread as a sheet instead of taking a column.
-  const sheet = chat.compact && chat.effectiveInspOpen;
-  const { setInspOpen } = chat;
+  const sheet = chat.compact && inspVisible;
+  const { setInspOpen, setInspFullscreen } = chat;
+
+  /** Leave Benchmarks for the thread; a fullscreen inspector would cover it. */
+  const showThread = React.useCallback(() => {
+    setActiveView('chat');
+    setInspFullscreen(false);
+  }, [setInspFullscreen]);
+  const toggleBenchmarks = () => {
+    if (!inBenchmarks) chat.prepareThreadHide();
+    setBenchmarksOpened(true);
+    setActiveView(inBenchmarks ? 'chat' : 'benchmarks');
+  };
+  const openTab = (tab: InspectorTab) => {
+    setActiveView('chat');
+    // From Benchmarks the panel is out of sight: show it, rather than toggling an open tab shut.
+    if (inBenchmarks && chat.effectiveInspOpen && chat.tab === tab) return;
+    chat.openInspectorTab(tab);
+  };
+
+  // useAgentChat starts the new chat on Ctrl/Cmd+N; this only brings the thread into view.
+  React.useEffect(() => {
+    if (!inBenchmarks) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'n') {
+        showThread();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [inBenchmarks, showThread]);
 
   // Tab title follows the agent; index.html carries the static fallback.
   React.useEffect(() => {
     document.title = chat.agent?.name ?? 'Agent Chat';
   }, [chat.agent?.name]);
   const closeInspector = () => setInspOpen(false);
+  // A fullscreen inspector replaces the thread, also while Benchmarks is in front of both.
+  const threadCovered = chat.inspFullscreen && chat.effectiveInspOpen && !chat.compact;
   React.useEffect(() => {
     if (!sheet) return;
     const onKey = (e: KeyboardEvent) => {
@@ -44,19 +96,20 @@ export function AgentChat({
     return () => window.removeEventListener('keydown', onKey);
   }, [sheet, setInspOpen]);
 
-  const artifactLayout = chat.layout === 'artifact';
+  // Benchmarks takes the thread's column and all the space beside it, whatever the chat layout.
+  const artifactLayout = chat.layout === 'artifact' && !inBenchmarks;
   const panes = usePaneSizes({
     rootRef: chat.rootRef,
     histOpen: chat.effectiveHistOpen,
     artifact: artifactLayout,
     enabled: !chat.compact,
   });
-  const inspFull = chat.inspFullscreen && chat.effectiveInspOpen;
+  const historyVisible = chat.effectiveHistOpen && !(chat.inspFullscreen && !inBenchmarks);
 
   const histWidth = chat.effectiveHistOpen ? 'var(--history-w)' : '0px';
-  const gridTemplateColumns = sheet
+  const gridTemplateColumns = sheet || inBenchmarks
     ? `var(--rail-w) ${histWidth} minmax(0,1fr) 0px`
-    : chat.inspFullscreen && chat.effectiveInspOpen
+    : inspFullscreen
       ? 'var(--rail-w) 0px 0px minmax(0,1fr)'
       : chat.layout === 'artifact'
         ? `var(--rail-w) ${histWidth} var(--thread-w-narrow) minmax(0,1fr)`
@@ -68,12 +121,16 @@ export function AgentChat({
       data-layout={chat.layout}
       // Dropping files anywhere in the app uploads them (they become composer chips).
       onDragOver={(e) => e.dataTransfer?.types.includes('Files') && e.preventDefault()}
-      onDrop={chat.handleDrop}
+      // Not from Benchmarks, where the composer is out of sight.
+      onDrop={inBenchmarks ? (e) => e.preventDefault() : chat.handleDrop}
       style={{
         ...panes.style,
         height: frameHeight,
         gridTemplateColumns,
-        transition: 'grid-template-columns var(--dur-med) var(--ease-in-out)',
+        transition:
+          gridAnimates && !inBenchmarks
+            ? 'grid-template-columns var(--dur-med) var(--ease-in-out)'
+            : 'none',
       }}
       className="w-full grid grid-rows-[minmax(0,1fr)] bg-surface-app text-fg-1 font-sans text-ui leading-[1.45] overflow-hidden relative"
     >
@@ -88,13 +145,16 @@ export function AgentChat({
       <NavRail
         agentName={agentName}
         histOpen={chat.effectiveHistOpen}
-        inspOpen={chat.effectiveInspOpen}
+        inspOpen={inspVisible}
         activeTab={chat.tab}
         onToggleHist={() => chat.setHistOpen(!chat.effectiveHistOpen)}
-        onOpenTab={chat.openInspectorTab}
+        onOpenTab={openTab}
+        benchmarksAvailable={benchmarksAvailable}
+        benchmarksActive={inBenchmarks}
+        onToggleBenchmarks={toggleBenchmarks}
       />
 
-      {chat.effectiveHistOpen && !chat.inspFullscreen && (
+      {historyVisible && (
         <HistoryPane
           activeConvId={chat.activeConvId ?? ''}
           sections={chat.conversationSections}
@@ -104,15 +164,31 @@ export function AgentChat({
           agentName={agentName}
           error={chat.convError}
           onSearchChange={chat.setConvSearch}
-          onSelectConv={chat.selectConversation}
-          onNewChat={chat.startNewChat}
+          onSelectConv={(id) => {
+            if (inBenchmarks) showThread();
+            chat.selectConversation(id);
+          }}
+          onNewChat={() => {
+            if (inBenchmarks) showThread();
+            chat.startNewChat();
+          }}
           onCollapse={() => chat.setHistOpen(false)}
           onRetry={() => void chat.refreshConversations()}
         />
       )}
 
-      {!(chat.inspFullscreen && chat.effectiveInspOpen && !sheet) && (
+      {benchmarksOpened && (
+        <BenchmarksBoundary active={inBenchmarks}>
+          <React.Suspense fallback={null}>
+            <BenchmarksPane active={inBenchmarks} />
+          </React.Suspense>
+        </BenchmarksBoundary>
+      )}
+
+      {/* Hidden, not unmounted, behind Benchmarks: the reader's place in the thread survives. */}
+      {!threadCovered && (
         <ThreadPane
+          hidden={inBenchmarks}
           agent={chat.agent}
           agentError={chat.agentError}
           models={chat.models}
@@ -178,14 +254,14 @@ export function AgentChat({
         />
       )}
 
-      {!chat.compact && chat.effectiveHistOpen && !inspFull && (
+      {!chat.compact && historyVisible && (
         <PaneResizer
           label="Resize conversations"
           className="col-start-3 justify-self-start -ml-0.5"
           {...panes.resizerProps('history')}
         />
       )}
-      {!chat.compact && chat.effectiveInspOpen && !inspFull && (
+      {!chat.compact && inspVisible && !inspFullscreen && (
         // Artifact layout fixes the thread's width instead, so the same handle resizes that.
         <PaneResizer
           key={artifactLayout ? 'thread' : 'inspector'}
@@ -204,7 +280,7 @@ export function AgentChat({
         />
       )}
 
-      {chat.effectiveInspOpen && (
+      {inspVisible && (
         <InspectorPane
           overlay={sheet}
           tab={chat.tab}
