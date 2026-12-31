@@ -41,6 +41,15 @@ function formatTimestamp(iso: string): string {
 
 const passRate = (r: BenchmarkRunSummary) => (r.tasksTotal > 0 ? r.tasksPassed / r.tasksTotal : 0);
 
+/**
+ * The runs that cover the most tasks. A quick check of one task can reach 100%, so pass rates are
+ * only comparable among these.
+ */
+function widest(runs: BenchmarkRunSummary[]): BenchmarkRunSummary[] {
+  const most = Math.max(0, ...runs.map((r) => r.tasksTotal));
+  return runs.filter((r) => r.tasksTotal === most);
+}
+
 /** The row with the highest value, ignoring rows that don't have one. */
 function best<T>(rows: T[], value: (row: T) => number | null): { row: T; value: number } | null {
   let top: { row: T; value: number } | null = null;
@@ -574,7 +583,7 @@ function Results({ runs, error }: { runs: BenchmarkRunSummary[] | null; error: s
 }
 
 function Summary({ runs }: { runs: BenchmarkRunSummary[] }) {
-  const topRate = best(runs, (r) => (r.tasksTotal > 0 ? passRate(r) : null));
+  const topRate = best(widest(runs), (r) => (r.tasksTotal > 0 ? passRate(r) : null));
   const topSpeed = best(runs, (r) => r.meanGenTokPerS);
   const topVram = best(runs, (r) => r.peakVramMib);
   return (
@@ -584,7 +593,9 @@ function Summary({ runs }: { runs: BenchmarkRunSummary[] }) {
         {
           label: 'Best pass rate',
           value: topRate ? `${Math.round(topRate.value * 100)}%` : NONE,
-          delta: topRate?.row.modelLabel,
+          delta: topRate
+            ? `${topRate.row.modelLabel}, ${topRate.row.tasksPassed} of ${topRate.row.tasksTotal} tasks`
+            : undefined,
         },
         {
           label: 'Top gen tok/s',
@@ -701,7 +712,10 @@ const COLUMNS: LeaderboardColumn[] = [
 function sortRuns(runs: BenchmarkRunSummary[], key: SortKey, dir: SortDir) {
   const { value } = COLUMNS.find((c) => c.key === key)!;
   const sign = dir === 'ascending' ? 1 : -1;
+  const comparable = new Set(key === 'score' ? widest(runs) : runs);
   return [...runs].sort((a, b) => {
+    // Scores of shorter runs sit below the others in both directions, like missing values.
+    if (comparable.has(a) !== comparable.has(b)) return comparable.has(a) ? -1 : 1;
     const x = value(a);
     const y = value(b);
     // Missing measurements sit at the bottom in both directions.

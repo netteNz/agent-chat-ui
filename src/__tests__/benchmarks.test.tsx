@@ -1022,6 +1022,29 @@ describe('Benchmarks leaderboard', () => {
     expect(await models()).toHaveLength(2);
   });
 
+  it('does not rank a one-task run above the full ones', async () => {
+    const api = backend();
+    api.state.results = [
+      summary({ runId: 'q', category: 'quick', modelLabel: 'quick', tasksPassed: 1, tasksTotal: 1, meanScore: 1 }),
+      ...RUNS,
+    ];
+    const user = userEvent.setup();
+    render(<BenchmarksPane />);
+    await table();
+    expect(screen.getByText('80%')).toBeInTheDocument();
+    expect(screen.getByText('foundation-sec-8b, 4 of 5 tasks')).toBeInTheDocument();
+
+    const score = () => screen.getByRole('button', { name: 'Score' });
+    await user.click(score());
+    expect(await models()).toEqual(['foundation-sec-8b', 'gpt-oss-20b', 'quick']);
+    await user.click(score());
+    expect(await models()).toEqual(['gpt-oss-20b', 'foundation-sec-8b', 'quick']);
+
+    // On its own it is the best there is, and the count says how little it covers.
+    await user.click(screen.getByRole('button', { name: 'quick', pressed: false }));
+    expect(screen.getByText('quick, 1 of 1 tasks')).toBeInTheDocument();
+  });
+
   it('sorts by column, with missing values last in both directions', async () => {
     backend();
     const user = userEvent.setup();
