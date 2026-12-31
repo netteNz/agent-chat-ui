@@ -4,8 +4,8 @@ import type { AgentTurn } from './types.ts';
  * Run ledger: pure derivation of the gutter entries shown beside an agent turn.
  *
  * Everything here comes from timestamps the backend stamps on events (`at`, in server seconds)
- * and from `usage`. Turns rebuilt from history (mapItems.ts) carry neither, so for them the
- * ledger yields only the clock `time`; we never invent figures.
+ * and from `usage`. Turns rebuilt from history (mapItems.ts) carry no event timestamps: local ones
+ * show the recorded totals only, others just the clock `time`. We never invent figures.
  */
 
 /** Seconds between two optional timestamps; undefined if either is missing or they run backwards. */
@@ -40,6 +40,8 @@ export interface TurnLedger {
   tools: Record<string, LedgerCell>;
   approval?: LedgerCell;
   answer?: LedgerCell;
+  /** One entry per `turn.blocks`, in the same order. */
+  blocks: (LedgerCell | undefined)[];
   /** The last entry: total + tokens when finished, "Failed" / "Stopped" otherwise. */
   footer?: LedgerCell;
   /** Narrow-thread fallback: the same facts as one inline line, [time, duration?, tokens?]. */
@@ -83,11 +85,30 @@ export function deriveLedger(turn: AgentTurn, nowSec: number = Date.now() / 1000
     }
   }
 
-  const pending = turn.approvals.some((a) => a.state === 'pending');
+  const firstPending = turn.approvals.find((a) => a.state === 'pending');
+  const waiting: LedgerCell | undefined = firstPending
+    ? { text: 'Waiting for you', tone: 'wait' }
+    : undefined;
+  const blocks = turn.blocks.map((b) => {
+    switch (b.type) {
+      case 'reasoning':
+      case 'text':
+        return cell(offset(turn, b.startedAt));
+      case 'tool':
+        return tools[b.id];
+      case 'approval':
+        return b.id === firstPending?.id ? waiting : undefined;
+      default:
+        return undefined;
+    }
+  });
 
-  const total = secs(turn.startedAt, turn.endedAt);
+  // Live: wall time of the run. Reloaded: the summed model rounds (see AgentTurn.recordedSecs).
+  const total = secs(turn.startedAt, turn.endedAt) ?? turn.recordedSecs;
   const tokens = turn.usage ? turn.usage.input + turn.usage.output : undefined;
-  const tokenText = tokens != null ? `${tokens.toLocaleString()} tokens` : undefined;
+  // Over several rounds this is what was processed, not the context size: say it is a total.
+  const unit = turn.rounds.length > 1 ? 'total' : 'tokens';
+  const tokenText = tokens != null ? `${tokens.toLocaleString()} ${unit}` : undefined;
 
   let footer: LedgerCell | undefined;
   if (state === 'failed') footer = { text: 'Failed', tone: 'loss' };
@@ -105,8 +126,9 @@ export function deriveLedger(turn: AgentTurn, nowSec: number = Date.now() / 1000
     state,
     reasoning: turn.reasoning.text ? cell(offset(turn, turn.reasoning.startedAt)) : undefined,
     tools,
-    approval: pending ? { text: 'Waiting for you', tone: 'wait' } : undefined,
+    approval: waiting,
     answer: turn.text ? cell(offset(turn, turn.textStartedAt)) : undefined,
+    blocks,
     footer,
     summary: [
       turn.time,

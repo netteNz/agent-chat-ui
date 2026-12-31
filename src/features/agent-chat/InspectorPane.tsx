@@ -11,6 +11,7 @@ import { SectionLabel } from '../../components/panes/ConversationItem.tsx';
 import { FileRow } from '../../components/panes/FileRow.tsx';
 import { PaneHeader } from '../../components/panes/PaneHeader.tsx';
 import { TraceSpan } from '../../components/panes/TraceSpan.tsx';
+import { contextUsed, fmtMs, fmtSpeed, turnSpeed } from './metrics.ts';
 import { isActive, isUntimed, type AgentTurn, type AttachedFile, type InspectorTab } from './types.ts';
 
 export interface InspectorPaneProps {
@@ -81,16 +82,21 @@ function buildSpans(turn: AgentTurn): { spans: SpanData[]; total: number } {
   const end = turn.endedAt ?? turn.tools.reduce((m, t) => Math.max(m, t.endedAt ?? t.startedAt ?? 0), t0);
   const total = Math.max(end - t0, 0.1);
   const spans: SpanData[] = [];
-  const r = turn.reasoning;
-  if (r.startedAt != null) {
+  // One model span per reasoning / answer segment; the first keeps the plain id.
+  let reasoned = 0;
+  let answered = 0;
+  const spanId = (base: string, n: number) => (n === 0 ? base : `${base}:${n}`);
+  for (const b of turn.blocks) {
+    if ((b.type !== 'reasoning' && b.type !== 'text') || b.startedAt == null) continue;
+    const thinking = b.type === 'reasoning';
     spans.push({
-      id: 'reasoning',
-      name: 'reasoning',
+      id: thinking ? spanId('reasoning', reasoned++) : spanId('message', answered++),
+      name: thinking ? 'reasoning' : 'message',
       kind: 'model',
-      target: 'summary',
-      start: r.startedAt - t0,
-      duration: Math.max((r.endedAt ?? end) - r.startedAt, 0),
-      output: r.text,
+      target: thinking ? 'summary' : 'answer',
+      start: b.startedAt - t0,
+      duration: Math.max((b.endedAt ?? end) - b.startedAt, 0),
+      output: thinking ? b.text : undefined,
     });
   }
   for (const t of turn.tools) {
@@ -106,29 +112,49 @@ function buildSpans(turn: AgentTurn): { spans: SpanData[]; total: number } {
       output: formatValue(t.error ?? t.output) || undefined,
     });
   }
-  if (turn.textStartedAt != null) {
-    spans.push({
-      id: 'message',
-      name: 'message',
-      kind: 'model',
-      target: 'answer',
-      start: turn.textStartedAt - t0,
-      duration: Math.max(end - turn.textStartedAt, 0),
-    });
-  }
   return { spans: spans.sort((a, b) => a.start - b.start), total };
 }
 
-/** Decode throughput in tok/s for timed turns with output tokens; never invents figures. */
-function decodeSpeed(turn: AgentTurn): string {
-  if (isUntimed(turn) || !turn.usage || turn.usage.output <= 0 || turn.endedAt == null) {
-    return '—';
-  }
-  const start = turn.textStartedAt ?? turn.startedAt;
-  if (start == null) return '—';
-  const duration = turn.endedAt - start;
-  if (duration <= 0.05) return '—';
-  return `${(turn.usage.output / duration).toFixed(1)} tok/s`;
+/** One row per model round; only the tokens of the last one are still in context. */
+function RoundTable({ turn }: { turn: AgentTurn }) {
+  const single = turn.rounds.length === 1;
+  return (
+    <table aria-label="Model rounds" className="w-full border-collapse text-meta tabular-nums">
+      <thead>
+        <tr className="text-text-label">
+          {['Round', 'Tokens in', 'Tokens out', 'Tok/s', 'First token'].map((h) => (
+            <th key={h} scope="col" className="py-1 pl-2 first:pl-0 text-right first:text-left font-semibold">
+              {h}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody className="text-fg-2">
+        {turn.rounds.map(({ usage }, i) => {
+          const speed = usage?.genMs
+            ? (usage.output / usage.genMs) * 1000
+            : single
+              ? turnSpeed(turn)
+              : undefined;
+          return (
+            <tr key={i} className="border-t border-rule">
+              {[
+                i + 1,
+                usage ? usage.input.toLocaleString() : '—',
+                usage ? usage.output.toLocaleString() : '—',
+                fmtSpeed(speed),
+                fmtMs(usage?.ttftMs),
+              ].map((v, col) => (
+                <td key={col} className="py-1 pl-2 first:pl-0 text-right first:text-left">
+                  {v}
+                </td>
+              ))}
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
 }
 
 function download(filename: string, text: string) {
@@ -167,6 +193,8 @@ export function InspectorPane({
 }: InspectorPaneProps) {
   const trace = traceTurn ? buildSpans(traceTurn) : null;
   const untimed = traceTurn ? isUntimed(traceTurn) : false;
+  const speed = traceTurn ? turnSpeed(traceTurn) : undefined;
+  const context = traceTurn ? contextUsed(traceTurn) : undefined;
   const fq = fileSearch.trim().toLowerCase();
   const shownFiles = files.filter((f) => !fq || f.filename.toLowerCase().includes(fq));
 
@@ -348,22 +376,27 @@ export function InspectorPane({
                   )}
                 </div>
 
-                {/* Gap-on-rule 5-tile trace summary grid (2 wide on row 1, 3 on row 2) */}
+                {/* Gap-on-rule 6-tile trace summary grid, 3 wide */}
                 <div className="grid grid-cols-6 gap-[1px] bg-rule-strong border border-rule-strong rounded-xl overflow-hidden">
                   {[
-                    { label: 'Duration', value: traceTurn.endedAt != null ? `${trace.total.toFixed(1)}s` : '—', span: 'col-span-3' },
-                    { label: 'Tool calls', value: String(traceTurn.tools.length), span: 'col-span-3' },
-                    { label: 'Input tokens', value: traceTurn.usage ? traceTurn.usage.input.toLocaleString() : '—', span: 'col-span-2' },
-                    { label: 'Output tokens', value: traceTurn.usage ? traceTurn.usage.output.toLocaleString() : '—', span: 'col-span-2' },
-                    { label: 'Speed', value: decodeSpeed(traceTurn), span: 'col-span-2' },
+                    traceTurn.endedAt == null && traceTurn.recordedSecs != null
+                      ? // Reloaded: only the model rounds were timed, not tools or approval waits.
+                        { label: 'Model time', value: `${traceTurn.recordedSecs.toFixed(1)}s` }
+                      : { label: 'Duration', value: traceTurn.endedAt != null ? `${trace.total.toFixed(1)}s` : '—' },
+                    { label: 'Tool calls', value: String(traceTurn.tools.length) },
+                    { label: 'Context used', value: context != null ? context.toLocaleString() : '—' },
+                    { label: 'Total input', value: traceTurn.usage ? traceTurn.usage.input.toLocaleString() : '—' },
+                    { label: 'Total output', value: traceTurn.usage ? traceTurn.usage.output.toLocaleString() : '—' },
+                    { label: 'Speed', value: speed != null ? `${fmtSpeed(speed)} tok/s` : '—' },
                   ].map((stat) => (
-                    <div key={stat.label} className={`${stat.span} bg-surface-pane px-3 py-[10px] flex flex-col gap-[2px]`}>
+                    <div key={stat.label} className={`col-span-2 bg-surface-pane px-3 py-[10px] flex flex-col gap-[2px]`}>
                       <span className="text-meta text-text-label">{stat.label}</span>
                       <span className="text-heading font-bold text-fg-1 tabular-nums">{stat.value}</span>
                     </div>
                   ))}
                 </div>
-                {untimed && <p className="m-0 text-ui text-text-muted">Timing and usage aren't kept for reloaded turns.</p>}
+                {traceTurn.rounds.length > 0 && <RoundTable turn={traceTurn} />}
+                {untimed && traceTurn.rounds.length === 0 && <p className="m-0 text-ui text-text-muted">Timing and usage aren't kept for reloaded turns.</p>}
               </div>
 
               {!untimed && (

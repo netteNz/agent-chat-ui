@@ -21,10 +21,62 @@ function decidedElsewhere(state: ApprovalRequestProps['state'], by: string | und
   return `${verb} elsewhere`;
 }
 
+/** Never shown, wherever they turn up: they belong to the backend. */
+const PRIVATE_ARGS = new Set(['call_id', 'workspace_digest']);
+
+/** `run_tests` arguments `{command, changed_files}`, or null for any other shape. */
+function testRunArgs(args: unknown) {
+  let v = args;
+  if (typeof v === 'string') {
+    try {
+      v = JSON.parse(v);
+    } catch {
+      return null;
+    }
+  }
+  if (typeof v !== 'object' || v === null) return null;
+  const { command, changed_files, ...rest } = v as Record<string, unknown>;
+  if (typeof command !== 'string' || !Array.isArray(changed_files)) return null;
+  // Anything else is still part of what is being approved, so it stays visible.
+  const other = Object.fromEntries(Object.entries(rest).filter(([k]) => !PRIVATE_ARGS.has(k)));
+  return {
+    command,
+    files: changed_files.map(String),
+    other: Object.keys(other).length > 0 ? formatValue(other) : '',
+  };
+}
+
+const CODE_BOX =
+  'm-0 px-3 py-2 bg-surface-code border border-rule rounded-md font-mono text-code leading-[1.6] text-fg-3 whitespace-pre-wrap max-h-[160px] overflow-auto';
+
+function TestRun({ command, files, other }: NonNullable<ReturnType<typeof testRunArgs>>) {
+  return (
+    <>
+      <pre className={CODE_BOX}>{command}</pre>
+      {files.length === 0 ? (
+        <div className="text-ui text-text-muted">No files changed</div>
+      ) : (
+        <div className="flex flex-col gap-1">
+          <span className="text-meta font-semibold text-text-label">
+            {files.length} changed {files.length === 1 ? 'file' : 'files'}
+          </span>
+          <ul aria-label="Changed files" className={`${CODE_BOX} list-none break-all`}>
+            {files.map((f) => (
+              <li key={f}>{f}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {other && <pre className={CODE_BOX}>{other}</pre>}
+    </>
+  );
+}
+
 /** MCP tool approval: the agent wants to call a tool and waits for an explicit decision. */
 export function ApprovalRequest({ name, server, args, state, resolvedBy, onResolve }: ApprovalRequestProps) {
   const pending = state === 'pending';
   const note = decidedElsewhere(state, resolvedBy);
+  const testRun = testRunArgs(args);
   return (
     <div
       role="group"
@@ -46,10 +98,10 @@ export function ApprovalRequest({ name, server, args, state, resolvedBy, onResol
         {server && <span className="text-text-muted">on {server}</span>}
       </div>
       {note && <div className="text-ui text-text-muted">{note}</div>}
-      {formatValue(args) && (
-        <pre className="m-0 px-3 py-2 bg-surface-code border border-rule rounded-md font-mono text-code leading-[1.6] text-fg-3 whitespace-pre-wrap max-h-[160px] overflow-auto">
-          {formatValue(args)}
-        </pre>
+      {testRun ? (
+        <TestRun {...testRun} />
+      ) : (
+        formatValue(args) && <pre className={CODE_BOX}>{formatValue(args)}</pre>
       )}
       {pending && (
         <div className="flex gap-2">

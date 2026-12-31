@@ -15,7 +15,7 @@ import { Button } from '../../components/core/Button.tsx';
 import { Icon } from '../../components/core/Icon.tsx';
 import { IconButton } from '../../components/core/IconButton.tsx';
 import { deriveLedger, fmtSecs, secs } from './ledger.ts';
-import type { AgentTurn, ToolRecord } from './types.ts';
+import { isUntimed, type AgentTurn, type ToolRecord } from './types.ts';
 
 /** Foundry tool record -> design-system ToolCall row. */
 function toToolCall(t: ToolRecord): ToolCall {
@@ -72,10 +72,18 @@ export function AgentTurnView({
   const live = turn.status === 'streaming' || turn.status === 'awaiting_approval';
   // Only a live turn ticks; finished turns never subscribe, so history costs no re-renders.
   const now = useNow(live);
+  // Claim "no answer" only when we know the run finished: a live turn, or stored rounds whose
+  // last one didn't ask for tools. Anything that already explains the silence wins.
+  const lastRound = turn.rounds[turn.rounds.length - 1];
+  const noAnswer =
+    turn.status === 'completed' &&
+    !turn.text.trim() &&
+    (!isUntimed(turn) || (lastRound != null && lastRound.finishReason !== 'tool_calls')) &&
+    !turn.error &&
+    turn.consents.length === 0 &&
+    !turn.tools.some((t) => t.status === 'cancelled') &&
+    !turn.approvals.some((a) => a.state === 'pending' || a.state === 'unknown');
   const ledger = deriveLedger(turn, now);
-  const thKey = `th:${turn.id}`;
-  const reasoningSecs = secs(turn.reasoning.startedAt, turn.reasoning.endedAt);
-  const firstPending = turn.approvals.find((a) => a.state === 'pending');
 
   return (
     <article className="flex flex-col">
@@ -93,60 +101,82 @@ export function AgentTurnView({
           </LedgerRow>
         )}
 
-        {/* Reasoning summaries are optional upstream; render only if any arrived. */}
-        {turn.reasoning.text && (
-          <LedgerRow narrow={narrow} cell={ledger.reasoning}>
-            <ThinkingBlock
-              live={turn.reasoning.live}
-              duration={reasoningSecs != null ? fmtSecs(reasoningSecs) : undefined}
-              open={openKeys[thKey] ?? turn.reasoning.live}
-              onToggle={(next) => onToggleOpenKey(thKey, next)}
-            >
-              {/* Summaries arrive as markdown (bold headings per step). Same safe renderer as
-                  the answer; descendant overrides keep it in the muted thinking tone. */}
-              <div className="[&_p]:text-ui [&_p]:text-text-muted [&_li]:text-ui [&_li]:text-text-muted [&_strong]:text-fg-3">
-                <Markdown>{turn.reasoning.text}</Markdown>
-              </div>
-            </ThinkingBlock>
-          </LedgerRow>
-        )}
-
-        {turn.tools.map((t, i) => (
-          <LedgerRow key={t.id} narrow={narrow} cell={ledger.tools[t.id]}>
-            <ToolCallRow
-              call={toToolCall(t)}
-              callKey={t.id}
-              first={i === 0}
-              onOpenTrace={(call) => call.id && onOpenTrace(turn.id, call.id)}
-            />
-          </LedgerRow>
-        ))}
-
-        {turn.approvals.map((a) => (
-          <LedgerRow key={a.id} narrow={narrow} cell={a === firstPending ? ledger.approval : undefined}>
-            <ApprovalRequest
-              name={a.name}
-              server={a.server}
-              args={a.args}
-              // Safety net: a finished turn can't take a decision, whatever its record says.
-              state={!live && a.state === 'pending' ? 'unknown' : a.state}
-              resolvedBy={a.resolvedBy}
-              onResolve={(ok) => onApprove(turn.id, a.id, ok)}
-            />
-          </LedgerRow>
-        ))}
-
-        {turn.consents.map((c, i) => (
-          <LedgerRow key={`${c.url}-${i}`} narrow={narrow}>
-            <ConsentRequest url={c.url} server={c.server} />
-          </LedgerRow>
-        ))}
-
-        {turn.text && (
-          <LedgerRow narrow={narrow} cell={ledger.answer}>
-            <Markdown>{turn.text}</Markdown>
-          </LedgerRow>
-        )}
+        {/* Steps in the order they happened. Blocks are only ever appended, so the index is a
+            stable key. */}
+        {turn.blocks.map((block, i) => {
+          const cell = ledger.blocks[i];
+          switch (block.type) {
+            case 'reasoning': {
+              const key = `th:${turn.id}:${i}`;
+              const d = secs(block.startedAt, block.endedAt);
+              return (
+                <LedgerRow key={i} narrow={narrow} cell={cell}>
+                  <ThinkingBlock
+                    live={block.live}
+                    duration={d != null ? fmtSecs(d) : undefined}
+                    open={openKeys[key] ?? block.live}
+                    onToggle={(next) => onToggleOpenKey(key, next)}
+                  >
+                    {/* Summaries arrive as markdown (bold headings per step). Same safe renderer
+                        as the answer; descendant overrides keep it in the muted thinking tone. */}
+                    <div className="[&_p]:text-ui [&_p]:text-text-muted [&_li]:text-ui [&_li]:text-text-muted [&_strong]:text-fg-3">
+                      <Markdown>{block.text}</Markdown>
+                    </div>
+                  </ThinkingBlock>
+                </LedgerRow>
+              );
+            }
+            case 'text':
+              // Models often send bare line breaks before a tool call; that is not a step.
+              if (!block.text.trim()) return null;
+              return (
+                <LedgerRow key={i} narrow={narrow} cell={cell}>
+                  <Markdown>{block.text}</Markdown>
+                </LedgerRow>
+              );
+            case 'tool': {
+              const t = turn.tools.find((x) => x.id === block.id);
+              if (!t) return null;
+              return (
+                <LedgerRow key={i} narrow={narrow} cell={cell}>
+                  <ToolCallRow
+                    call={toToolCall(t)}
+                    callKey={t.id}
+                    // Only a run of adjacent calls is ruled off from one another.
+                    first={turn.blocks[i - 1]?.type !== 'tool'}
+                    onOpenTrace={(call) => call.id && onOpenTrace(turn.id, call.id)}
+                  />
+                </LedgerRow>
+              );
+            }
+            case 'approval': {
+              const a = turn.approvals.find((x) => x.id === block.id);
+              if (!a) return null;
+              return (
+                <LedgerRow key={i} narrow={narrow} cell={cell}>
+                  <ApprovalRequest
+                    name={a.name}
+                    server={a.server}
+                    args={a.args}
+                    // Safety net: a finished turn can't take a decision, whatever its record says.
+                    state={!live && a.state === 'pending' ? 'unknown' : a.state}
+                    resolvedBy={a.resolvedBy}
+                    onResolve={(ok) => onApprove(turn.id, a.id, ok)}
+                  />
+                </LedgerRow>
+              );
+            }
+            case 'consent': {
+              const c = turn.consents[block.index];
+              if (!c) return null;
+              return (
+                <LedgerRow key={i} narrow={narrow}>
+                  <ConsentRequest url={c.url} server={c.server} />
+                </LedgerRow>
+              );
+            }
+          }
+        })}
 
         {turn.citations.length > 0 && (
           <LedgerRow narrow={narrow}>
@@ -239,8 +269,16 @@ export function AgentTurnView({
         {turn.status === 'incomplete' && (
           <LedgerRow narrow={narrow} cell={ledger.footer}>
             <div className="text-ui text-text-muted">
-              The response was cut off before it finished.
+              {turn.stopReason === 'max_output_tokens'
+                ? 'Stopped at the output token limit'
+                : 'The response was cut off before it finished.'}
             </div>
+          </LedgerRow>
+        )}
+
+        {noAnswer && (
+          <LedgerRow narrow={narrow}>
+            <div className="text-ui text-text-muted">The model finished without an answer</div>
           </LedgerRow>
         )}
 
