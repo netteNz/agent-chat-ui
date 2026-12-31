@@ -235,7 +235,7 @@ export function ThreadPane({
   const isNewChat = threadKey === null;
   const showModelPicker = isNewChat && models.length > 1;
   const selectedModelOption = isNewChat ? activeModelOption : null;
-  // Single-model local mode hides the redundant picker while keeping its Vault tools toggle.
+  // Single-model local mode hides the redundant picker while keeping its Tools toggle.
   const showVaultToggle =
     isNewChat &&
     Boolean(selectedModelOption?.supportsVault) &&
@@ -462,7 +462,7 @@ export function ThreadPane({
                       ].join(' ')}
                     >
                       <Icon name="book-open" size={14} />
-                      <span>Vault tools: {vaultTools ? 'On' : 'Off'}</span>
+                      <span>Tools: {vaultTools ? 'On' : 'Off'}</span>
                     </button>
                   )}
                 </div>

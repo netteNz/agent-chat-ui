@@ -163,6 +163,7 @@ describe('AgentChat history', () => {
       role: 'agent',
       time: '',
       status: 'completed',
+      blocks: [{ type: 'tool', id: 'call_1' }, { type: 'text', text: 'The answer is **4**.' }],
       reasoning: { text: '', live: false },
       tools: [
         { id: 'call_1', kind: 'mcp', name: 'calculator', server: 'math', status: 'done', output: '4' },
@@ -171,6 +172,7 @@ describe('AgentChat history', () => {
       consents: [],
       text: 'The answer is **4**.',
       citations: [],
+      rounds: [],
     },
   ];
 

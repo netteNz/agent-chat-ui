@@ -43,6 +43,16 @@ describe('UiEvent contract', () => {
     expect(parseUiEvent({ ...ok })).toBeNull();
   });
 
+  it('accepts usage with or without the timing fields, and rejects mistyped ones', () => {
+    const old = { seq: 1, at: 0, type: 'usage', input: 1, output: 2 };
+    expect(parseUiEvent(old)).not.toBeNull();
+    expect(parseUiEvent({ ...old, genMs: null, promptMs: null, ttftMs: null, cached: null })).not.toBeNull();
+    for (const key of ['genMs', 'promptMs', 'ttftMs', 'cached']) {
+      expect(parseUiEvent({ ...old, [key]: 12 })).not.toBeNull();
+      expect(parseUiEvent({ ...old, [key]: '12' })).toBeNull();
+    }
+  });
+
   it('rejects out-of-contract enum values and mistyped optional fields', () => {
     expect(parseUiEvent({ seq: 1, at: 0, type: 'done', status: 'garbage' })).toBeNull();
     expect(parseUiEvent({ seq: 1, at: 0, type: 'tool_started', id: 't', kind: 'unknown', name: 'n' })).toBeNull();

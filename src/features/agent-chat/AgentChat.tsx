@@ -1,4 +1,5 @@
 import React from 'react';
+import { PaneResizer } from '../../components/panes/PaneResizer.tsx';
 import { BenchmarksBoundary } from '../benchmarks/BenchmarksBoundary.tsx';
 import { probeBenchmarks } from '../benchmarks/api.ts';
 import { HistoryPane } from './HistoryPane.tsx';
@@ -8,6 +9,7 @@ import type { AgentRuntime } from './runtime/adapter.ts';
 import { useAgentChat } from './state/useAgentChat.ts';
 import { ThreadPane } from './ThreadPane.tsx';
 import type { InspectorTab, LayoutMode, LegacyLayoutMode } from './types.ts';
+import { usePaneSizes } from './usePaneSizes.ts';
 
 // Its own chunk: deployments without benchmarks never download it.
 const BenchmarksPane = React.lazy(() =>
@@ -100,6 +102,16 @@ export function AgentChat({
     return () => window.removeEventListener('keydown', onKey);
   }, [sheet, setInspOpen]);
 
+  // Benchmarks takes the thread's column and all the space beside it, whatever the chat layout.
+  const artifactLayout = chat.layout === 'artifact' && !inBenchmarks;
+  const panes = usePaneSizes({
+    rootRef: chat.rootRef,
+    histOpen: chat.effectiveHistOpen,
+    artifact: artifactLayout,
+    enabled: !chat.compact,
+  });
+  const historyVisible = chat.effectiveHistOpen && !(chat.inspFullscreen && !inBenchmarks);
+
   const histWidth = chat.effectiveHistOpen ? 'var(--history-w)' : '0px';
   const gridTemplateColumns = sheet || inBenchmarks
     ? `var(--rail-w) ${histWidth} minmax(0,1fr) 0px`
@@ -118,6 +130,7 @@ export function AgentChat({
       // Not from Benchmarks, where the composer is out of sight.
       onDrop={inBenchmarks ? (e) => e.preventDefault() : chat.handleDrop}
       style={{
+        ...panes.style,
         height: frameHeight,
         gridTemplateColumns,
         transition:
@@ -147,7 +160,7 @@ export function AgentChat({
         onToggleBenchmarks={toggleBenchmarks}
       />
 
-      {chat.effectiveHistOpen && !(chat.inspFullscreen && !inBenchmarks) && (
+      {historyVisible && (
         <HistoryPane
           activeConvId={chat.activeConvId ?? ''}
           sections={chat.conversationSections}
@@ -244,6 +257,23 @@ export function AgentChat({
           onToggleFeedback={chat.toggleFeedback}
           onRetryTurn={chat.retryFromTurn}
           onStarter={chat.fillDraft}
+        />
+      )}
+
+      {!chat.compact && historyVisible && (
+        <PaneResizer
+          label="Resize conversations"
+          className="col-start-3 justify-self-start -ml-0.5"
+          {...panes.resizerProps('history')}
+        />
+      )}
+      {!chat.compact && inspVisible && !inspFullscreen && (
+        // Artifact layout fixes the thread's width instead, so the same handle resizes that.
+        <PaneResizer
+          key={artifactLayout ? 'thread' : 'inspector'}
+          label={artifactLayout ? 'Resize thread' : 'Resize inspector'}
+          className="col-start-4 justify-self-start"
+          {...panes.resizerProps(artifactLayout ? 'thread' : 'inspector')}
         />
       )}
 

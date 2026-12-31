@@ -62,6 +62,39 @@ export interface CitationRecord {
   fileId?: string;
 }
 
+/**
+ * One step of an agent turn, in the order it happened. Tools and approvals are referenced by id
+ * so their state lives in one place; consents by index into `consents`. Times are server seconds
+ * and absent on reloaded turns.
+ */
+export type TurnBlock =
+  | { type: 'reasoning'; text: string; live: boolean; startedAt?: number; endedAt?: number }
+  | { type: 'text'; itemId?: string; text: string; startedAt?: number; endedAt?: number }
+  | { type: 'tool'; id: string }
+  | { type: 'approval'; id: string }
+  | { type: 'consent'; index: number };
+
+/** Token figures of one model round. The timing fields come from local backends only. */
+export interface RoundUsage {
+  input: number;
+  output: number;
+  reasoning?: number;
+  /** Decode time, ms. */
+  genMs?: number;
+  promptMs?: number;
+  /** Time to first token, ms. */
+  ttftMs?: number;
+  cached?: number;
+}
+
+export interface RoundRecord {
+  usage?: RoundUsage;
+  /** Reloaded rounds only: why the model stopped, and its wall-clock bounds in seconds. */
+  finishReason?: string;
+  startedAt?: number;
+  endedAt?: number;
+}
+
 export type TurnStatus =
   | 'streaming'
   | 'awaiting_approval'
@@ -76,6 +109,8 @@ export interface AgentTurn {
   time: string;
   status: TurnStatus;
   runId?: string;
+  /** Render order. `text`, `reasoning`, `tools` and `approvals` below are the flat views of it. */
+  blocks: TurnBlock[];
   reasoning: { text: string; live: boolean; startedAt?: number; endedAt?: number };
   tools: ToolRecord[];
   approvals: ApprovalRecord[];
@@ -83,7 +118,17 @@ export interface AgentTurn {
   /** Markdown, accumulated from text deltas. */
   text: string;
   citations: CitationRecord[];
+  /** Summed over rounds. Input counts the prompt once per round, so it is not the context size. */
   usage?: { input: number; output: number; reasoning?: number };
+  /** One per model round, in order. */
+  rounds: RoundRecord[];
+  /** Why an incomplete turn stopped, e.g. `max_output_tokens`. */
+  stopReason?: string;
+  /**
+   * Reloaded turns: seconds spent in model rounds, summed. Tool runs and approval waits fall
+   * between rounds and are not in it.
+   */
+  recordedSecs?: number;
   error?: { message: string; retryable: boolean };
   /** First / last event time (server seconds); drives the trace timeline. */
   startedAt?: number;
@@ -97,15 +142,16 @@ export const isActive = (t: AgentTurn): boolean =>
   t.status === 'streaming' || t.status === 'awaiting_approval';
 
 /**
- * True for a finished turn rebuilt from conversation history (`mapItems`): Foundry items carry no
- * timestamps, usage or run id, so there is no timing to show.
+ * True for a finished turn rebuilt from conversation history (`mapItems`): items carry no event
+ * timestamps or run id, so there is no timeline to draw. Local history does keep token figures
+ * and round times (`rounds`); Foundry history keeps neither.
  *
  * Invariant: every client-side terminal transition (closeFailed, failTurn, stop) goes through
- * `applyEvent(done)`, which stamps `startedAt`. So `completed && startedAt == null` can only be a
+ * `applyEvent(done)`, which stamps `startedAt`. So a finished turn without one can only be a
  * history turn. `runId` and `error` can't be used instead: a failed live turn also lacks a runId
  * when the POST never returned, and history turns can't carry an error at all.
  */
-export const isUntimed = (t: AgentTurn): boolean => t.status === 'completed' && t.startedAt == null;
+export const isUntimed = (t: AgentTurn): boolean => !isActive(t) && t.startedAt == null;
 
 export interface QueueItem {
   id: string;

@@ -349,6 +349,45 @@ describe('Benchmarks navigation', () => {
   });
 });
 
+describe('Resizing with Benchmarks open', () => {
+  it.each(['split', 'artifact'] as const)('keeps only the conversations handle (%s)', async (layout) => {
+    window.localStorage.clear();
+    backend();
+    const user = userEvent.setup();
+    const { container } = render(
+      <AgentChat runtime={createFakeRuntime().runtime} layout={layout} />,
+    );
+    const button = await screen.findByRole('button', { name: 'Benchmarks' });
+    if (!screen.queryByLabelText('Conversations')) {
+      await user.click(screen.getByRole('button', { name: 'Chats' }));
+    }
+    const besideThread = layout === 'split' ? 'Resize inspector' : 'Resize thread';
+    expect(screen.getByRole('separator', { name: besideThread })).toBeInTheDocument();
+
+    await user.click(button);
+    await screen.findByRole('main', { name: 'Benchmarks' });
+    const handles = screen.getAllByRole('separator');
+    expect(handles.map((h) => h.getAttribute('aria-label'))).toEqual(['Resize conversations']);
+
+    // The room to grow is the Benchmarks column, not the empty inspector column.
+    const root = container.firstElementChild as HTMLElement;
+    Object.defineProperty(root, 'clientWidth', { configurable: true, value: 1500 });
+    const real = window.getComputedStyle.bind(window);
+    const spy = vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) =>
+      el === root
+        ? ({ gridTemplateColumns: '56px 264px 1180px 0px' } as CSSStyleDeclaration)
+        : real(el, pseudo),
+    );
+    fireEvent.keyDown(handles[0]!, { key: 'ArrowRight' });
+    spy.mockRestore();
+    expect(handles[0]).toHaveAttribute('aria-valuenow', '280');
+
+    await user.click(button);
+    expect(screen.getByRole('separator', { name: besideThread })).toBeInTheDocument();
+    window.localStorage.clear();
+  });
+});
+
 // ---- the thread behind the pane -------------------------------------------
 
 /**

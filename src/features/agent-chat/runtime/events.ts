@@ -48,7 +48,17 @@ export type UiEvent = Base &
     | { type: 'consent_required'; url: string; server?: string | null }
     | { type: 'text_delta'; itemId: string; delta: string }
     | { type: 'citation'; title?: string | null; url?: string | null; fileId?: string | null }
-    | { type: 'usage'; input: number; output: number; reasoning?: number | null }
+    | {
+        type: 'usage';
+        input: number;
+        output: number;
+        reasoning?: number | null;
+        // Local backend only. genMs is decode time, not the wall time of the round.
+        genMs?: number | null;
+        promptMs?: number | null;
+        ttftMs?: number | null;
+        cached?: number | null;
+      }
     | { type: 'done'; status: DoneStatus; reason?: string | null }
     | { type: 'error'; message: string; retryable: boolean }
   );
@@ -88,7 +98,13 @@ const OPTIONAL: Partial<Record<UiEventType, [string, 'string' | 'number'][]>> = 
   approval_required: [['server', 'string']],
   consent_required: [['server', 'string']],
   citation: [['title', 'string'], ['url', 'string'], ['fileId', 'string']],
-  usage: [['reasoning', 'number']],
+  usage: [
+    ['reasoning', 'number'],
+    ['genMs', 'number'],
+    ['promptMs', 'number'],
+    ['ttftMs', 'number'],
+    ['cached', 'number'],
+  ],
   done: [['reason', 'string']],
 };
 

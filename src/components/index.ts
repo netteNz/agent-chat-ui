@@ -57,4 +57,5 @@ export {
   type SectionLabelProps,
 } from './panes/ConversationItem.tsx';
 export { TraceSpan, type TraceSpanProps } from './panes/TraceSpan.tsx';
+export { PaneResizer, type PaneResizerProps } from './panes/PaneResizer.tsx';
 export { FileRow, type FileRowProps } from './panes/FileRow.tsx';
