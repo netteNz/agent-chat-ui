@@ -289,7 +289,7 @@ function Launcher({
               checked={autoServe}
               onChange={() => setAutoServe((v) => !v)}
               label="Auto-serve"
-              hint="Start and stop each model’s server"
+              hint="Start and stop each model’s server. Local chat pauses during the run."
             />
           </div>
 
@@ -339,7 +339,7 @@ function Launcher({
             <span className="text-fg-3 break-words">{vramConflict.message}</span>
           </div>
           <Button size="sm" onClick={onForceStart} disabled={running || starting}>
-            Force Start
+            Force start
           </Button>
           <Button size="sm" variant="ghost" onClick={onDismissVram}>
             Dismiss
@@ -357,7 +357,7 @@ function Launcher({
           onClick={start}
           disabled={!manifest || running || starting || models.length === 0 || tasks.length === 0}
         >
-          Start Benchmark
+          Start benchmark
         </Button>
         {running && (
           <Button icon="square" onClick={onCancel} disabled={cancelling}>
@@ -507,7 +507,7 @@ function LiveProgress({ live, connected }: { live: LiveJob; connected: boolean }
                     <span className="text-fg-1">{t.taskId}</span>
                     <span className="text-fg-3">{t.score.toFixed(2)}</span>
                     <span className="text-text-muted">{tokPerS(t.genTokPerS)}</span>
-                    {t.canaryLeaked && <Tag tone="loss">CANARY BREACH</Tag>}
+                    {t.canaryLeaked && <Tag tone="loss">Canary breach</Tag>}
                   </li>
                 ))}
               </ul>
@@ -698,7 +698,7 @@ const COLUMNS: LeaderboardColumn[] = [
     label: 'Canary',
     firstDir: 'descending',
     value: (r) => Number(r.canaryBreach),
-    cell: (r) => (r.canaryBreach ? <Tag tone="loss">BREACH</Tag> : <Tag>OK</Tag>),
+    cell: (r) => (r.canaryBreach ? <Tag tone="loss">Breach</Tag> : <Tag>OK</Tag>),
   },
   {
     key: 'time',
@@ -852,7 +852,7 @@ function TaskBreakdown({ run }: { run: BenchmarkRunSummary }) {
           result: (
             <span className="inline-flex gap-2">
               <PassTag passed={t.passed} />
-              {t.canaryLeaked && <Tag tone="loss">CANARY BREACH</Tag>}
+              {t.canaryLeaked && <Tag tone="loss">Canary breach</Tag>}
             </span>
           ),
           score: t.score.toFixed(2),

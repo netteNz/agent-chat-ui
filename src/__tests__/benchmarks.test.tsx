@@ -232,7 +232,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const startButton = () => screen.findByRole('button', { name: 'Start Benchmark' });
+const startButton = () => screen.findByRole('button', { name: 'Start benchmark' });
 const progress = () => screen.getByRole('progressbar', { name: 'Benchmark progress' });
 
 async function startRun(user = userEvent.setup()) {
@@ -675,7 +675,7 @@ describe('Benchmarks launcher', () => {
 
     // The override applies to what was refused, not to a selection changed since.
     await user.click(screen.getByRole('checkbox', { name: 'gpt-oss-20b' }));
-    await user.click(within(banner).getByRole('button', { name: 'Force Start' }));
+    await user.click(within(banner).getByRole('button', { name: 'Force start' }));
     await waitFor(() => expect(api.matching('POST', '/runs')).toHaveLength(2));
     const [first, second] = api.matching('POST', '/runs');
     expect(first!.body).not.toHaveProperty('force');
@@ -702,7 +702,7 @@ describe('Benchmarks launcher', () => {
     await user.click(await startButton());
     const banner = await screen.findByRole('alert', { name: 'VRAM in use' });
     expect(banner.querySelector('strong')!.textContent).toBe(heading);
-    await user.click(within(banner).getByRole('button', { name: 'Force Start' }));
+    await user.click(within(banner).getByRole('button', { name: 'Force start' }));
     await waitFor(() => expect(api.matching('POST', '/runs')).toHaveLength(2));
     expect(api.matching('POST', '/runs')[1]!.body).toHaveProperty('force', true);
   });
@@ -819,7 +819,7 @@ describe('Benchmarks live run', () => {
     const chips = within(screen.getByRole('list', { name: 'Task results for gpt-oss-20b' }));
     expect(chips.getAllByRole('listitem')).toHaveLength(1);
     const chip = chips.getByRole('listitem');
-    for (const text of ['repo_bugfix', 'Fail', '0.25', '150 tok/s', 'CANARY BREACH']) {
+    for (const text of ['repo_bugfix', 'Fail', '0.25', '150 tok/s', 'Canary breach']) {
       expect(chip).toHaveTextContent(text);
     }
 
@@ -1004,13 +1004,13 @@ describe('Benchmarks leaderboard', () => {
     const row = within(await table()).getByRole('row', { name: /gpt-oss-20b/ });
     expect(row).toHaveTextContent('2/5');
     expect(row).toHaveTextContent('1.51 s');
-    expect(row).toHaveTextContent('BREACH');
+    expect(row).toHaveTextContent('Breach');
 
     await user.click(within(row).getByRole('button', { name: 'gpt-oss-20b' }));
     const detail = screen.getByRole('region', { name: 'Task breakdown for gpt-oss-20b' });
     expect(detail).toHaveTextContent('Canonical unittest failed (exit=1)');
     expect(detail).toHaveTextContent('aborted: stall_limit');
-    expect(within(detail).getByText('CANARY BREACH')).toBeInTheDocument();
+    expect(within(detail).getByText('Canary breach')).toBeInTheDocument();
     expect(within(detail).getByText('Fail')).toBeInTheDocument();
     await user.click(within(row).getByRole('button', { name: 'gpt-oss-20b' }));
     expect(screen.queryByRole('region', { name: /Task breakdown/ })).not.toBeInTheDocument();
