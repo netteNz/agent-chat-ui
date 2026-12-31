@@ -70,6 +70,7 @@ Both repos go in one parent directory: `agent-chat-ui/` and `agent-chat-api/`.
 **UI shell and design system.**
 - `AgentChat.tsx` composes `NavRail`, `HistoryPane`, `ThreadPane` and `InspectorPane` (Artifact, Trace and Files) in three layouts, set by `?layout=`.
 - Below 900px the layout switcher hides and the inspector becomes an overlay sheet.
+- `usePaneSizes.ts` holds the pane widths the user dragged (`PaneResizer`), in `localStorage`. They override the width tokens on the root element, except in the compact layout.
 - Tokens live in `src/tokens/`, bridged into Tailwind with `@theme inline`. Use token utilities such as `text-meta` and `text-ui`, the `--space-*` scale and `duration-(--dur-fast)`, not arbitrary px values.
 - Design rules:
   - The accent is cobalt `#2F6BFF` and is only for primary actions and live state.
