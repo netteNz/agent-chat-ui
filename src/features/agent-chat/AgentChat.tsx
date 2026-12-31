@@ -1,7 +1,7 @@
 import React from 'react';
 import { PaneResizer } from '../../components/panes/PaneResizer.tsx';
 import { BenchmarksBoundary } from '../benchmarks/BenchmarksBoundary.tsx';
-import { probeBenchmarks } from '../benchmarks/api.ts';
+import { watchBenchmarks } from '../benchmarks/api.ts';
 import { HistoryPane } from './HistoryPane.tsx';
 import { InspectorPane } from './InspectorPane.tsx';
 import { NavRail } from './NavRail.tsx';
@@ -42,13 +42,7 @@ export function AgentChat({
   // scroll position was restored. Turns back on only after the chat view has been committed.
   const [gridAnimates, setGridAnimates] = React.useState(true);
   React.useEffect(() => setGridAnimates(!inBenchmarks), [inBenchmarks]);
-  React.useEffect(() => {
-    let live = true;
-    void probeBenchmarks().then((available) => live && setBenchmarksAvailable(available));
-    return () => {
-      live = false;
-    };
-  }, []);
+  React.useEffect(() => watchBenchmarks(() => setBenchmarksAvailable(true)), []);
 
   // The inspector belongs to a conversation, so the Benchmarks view takes its space.
   const inspVisible = chat.effectiveInspOpen && !inBenchmarks;

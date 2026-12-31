@@ -59,16 +59,40 @@ export const benchmarksApi = {
     }),
 };
 
+const PROBE_MIN_MS = 1000;
+const PROBE_MAX_MS = 30_000;
+
 /**
- * Whether this backend offers benchmarks. Cloud deploys answer 404, and a static host may answer
- * 200 with HTML, so anything but an explicit `enabled: true` means no.
+ * Whether this backend offers benchmarks, or null while it can't say. Cloud deploys answer 404,
+ * and a static host may answer 200 with HTML: both mean no. No connection, or a 5xx from the proxy
+ * in front, only means that the backend isn't up yet.
  */
-export async function probeBenchmarks(): Promise<boolean> {
+async function probeBenchmarks(): Promise<boolean | null> {
   try {
     return (await benchmarksApi.status()).enabled === true;
-  } catch {
-    return false;
+  } catch (e) {
+    if (e instanceof ApiError) return e.status >= 500 ? null : false;
+    return e instanceof TypeError ? null : false; // fetch rejects with a TypeError
   }
+}
+
+/** Ask until the backend gives an answer, and report a yes. Returns a stop function. */
+export function watchBenchmarks(onAvailable: () => void): () => void {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const ask = async (delay: number) => {
+    const available = await probeBenchmarks();
+    if (stopped) return;
+    if (available) onAvailable();
+    else if (available === null) {
+      timer = setTimeout(() => void ask(Math.min(PROBE_MAX_MS, delay * 2)), delay);
+    }
+  };
+  void ask(PROBE_MIN_MS);
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
 }
 
 // ---- event stream ---------------------------------------------------------

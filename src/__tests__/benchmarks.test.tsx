@@ -303,6 +303,44 @@ describe('Benchmarks navigation', () => {
     }
   });
 
+  it.each([
+    ['refuses the connection', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['is behind a proxy that answers 500', async () => new Response('', { status: 500 })],
+  ])('appears once a backend that first %s is up', async (_, down) => {
+    vi.useFakeTimers();
+    const api = backend();
+    const up = globalThis.fetch;
+    const fetchFn = vi.fn(down as typeof fetch);
+    vi.stubGlobal('fetch', fetchFn);
+    render(<AgentChat runtime={createFakeRuntime().runtime} />);
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(navButton()).not.toBeInTheDocument();
+    expect(fetchFn).toHaveBeenCalledTimes(4); // after 0, 1, 3 and 7 s
+    vi.stubGlobal('fetch', up);
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(navButton()).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(api.matching('GET', '/status')).toHaveLength(1); // answered: no more probes
+  });
+
+  it('stops asking after a definite no, or once the chat is gone', async () => {
+    vi.useFakeTimers();
+    const api = backend();
+    api.state.status = null;
+    const view = render(<AgentChat runtime={createFakeRuntime().runtime} />);
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(api.matching('GET', '/status')).toHaveLength(1);
+    view.unmount();
+
+    const fetchFn = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+    vi.stubGlobal('fetch', fetchFn);
+    const second = render(<AgentChat runtime={createFakeRuntime().runtime} />);
+    await act(async () => {});
+    second.unmount();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
   it('opens the pane in place of the chat and toggles back', async () => {
     const api = backend();
     const user = userEvent.setup();
